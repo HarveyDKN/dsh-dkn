@@ -4,7 +4,7 @@ Lanzador de escritorio e instalador para **DeepSeek Harness**, escrito en Rust y
 
 Desde la versión **1.0.1** también puede preparar DeepSeek Harness desde cero: clona `https://github.com/deepseek-ai/deepseek-harness`, instala sus dependencias y lo compila. Si falta algo en el sistema, DSH DKN identifica tu distribución, te muestra el comando correcto y lo abre en una terminal para que introduzcas tu contraseña de `sudo`.
 
-El archivo `.AppImage` de `dist/` es a la vez **instalador y aplicación**:
+El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releases) (no se versiona en Git) y, en el equipo donde se compila, queda en `dist/`. Es a la vez **instalador y aplicación**:
 
 - La primera vez muestra **Instalar DSH DKN**, **Instalar DeepSeek Harness** y la lista de dependencias del sistema.
 - Si DSH DKN ya está instalado, muestra **Actualizar** (cuando la versión del AppImage es distinta), **Reinstalar** y **Desinstalar**.
@@ -16,8 +16,9 @@ El archivo `.AppImage` de `dist/` es a la vez **instalador y aplicación**:
 
 ## Uso rápido
 
+Descarga `DSH-DKN-1.0.1-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+
 ```bash
-cd Aplicación_DSH_DKN
 chmod +x dist/DSH-DKN-1.0.1-x86_64.AppImage
 ./dist/DSH-DKN-1.0.1-x86_64.AppImage
 ```
