@@ -1,0 +1,183 @@
+# DSH DKN
+
+Lanzador de escritorio e instalador para **DeepSeek Harness**, escrito en Rust y dibujado con WebKitGTK. En lugar de abrir una pestaña del navegador, DSH DKN abre DeepSeek Harness en una ventana propia —con su icono en el lanzador de aplicaciones de Fedora— y arranca el servidor local por ti.
+
+Desde la versión **1.0.1** también puede preparar DeepSeek Harness desde cero: clona `https://github.com/deepseek-ai/deepseek-harness`, instala sus dependencias y lo compila. Si falta algo en el sistema, DSH DKN identifica tu distribución, te muestra el comando correcto y lo abre en una terminal para que introduzcas tu contraseña de `sudo`.
+
+El archivo `.AppImage` de `dist/` es a la vez **instalador y aplicación**:
+
+- La primera vez muestra **Instalar DSH DKN**, **Instalar DeepSeek Harness** y la lista de dependencias del sistema.
+- Si DSH DKN ya está instalado, muestra **Actualizar** (cuando la versión del AppImage es distinta), **Reinstalar** y **Desinstalar**.
+- La app instalada abre un *splash* con **Iniciar DeepSeek Harness** y lo carga en un webview interno.
+
+![Lanzador de DSH DKN](assets/screenshots/launcher.png)
+
+> Arriba: el lanzador instalado. La ballenita de DeepSeek en rojo y negro también está disponible como SVG vectorial en [`assets/dsh-dkn.svg`](assets/dsh-dkn.svg).
+
+## Uso rápido
+
+```bash
+cd Aplicación_DSH_DKN
+chmod +x dist/DSH-DKN-1.0.1-x86_64.AppImage
+./dist/DSH-DKN-1.0.1-x86_64.AppImage
+```
+
+![Instalador de DSH DKN](assets/screenshots/installer.png)
+
+### Si ya tienes DeepSeek Harness compilado
+
+1. Pulsa **Detectar** o escribe la ruta del checkout (por ejemplo `~/deepseek-harness`).
+2. Pulsa **Instalar DSH DKN**.
+3. Abre **DSH DKN** desde el menú de aplicaciones y pulsa **Iniciar DeepSeek Harness**.
+
+### Si no tienes DeepSeek Harness
+
+1. En **DeepSeek Harness local**, escribe la carpeta de destino (por defecto `~/deepseek-harness`).
+2. Pulsa **Instalar DeepSeek Harness**. El proceso:
+   - Comprueba la distribución y las dependencias.
+   - Si falta alguna dependencia del sistema, abre una **terminal con el comando `sudo`** correcto y espera a que termine.
+   - Si falta Node.js o pnpm, abre una terminal con la instalación de nvm + Node 24.
+   - Ejecuta `git clone https://github.com/deepseek-ai/deepseek-harness`.
+   - Ejecuta `pnpm install` y `pnpm run build`.
+   - Verifica `apps/cli/src/bin.ts`, `node_modules/tsx` y `apps/web/dist`, y guarda la ruta elegida.
+3. Cuando termine, pulsa **Instalar DSH DKN** para añadirlo a tu lanzador.
+4. Abre **DSH DKN** y pulsa **Iniciar DeepSeek Harness**.
+
+![DeepSeek Harness dentro del webview](assets/screenshots/dsh-webview.png)
+
+Durante la instalación de DSH se muestra el progreso y el registro en vivo, y hay un botón **Cancelar instalación**. El clonado y la compilación se ejecutan con tu usuario; **solo la instalación de paquetes del sistema pide `sudo` en la terminal**. DSH DKN no almacena tu contraseña.
+
+## Distribuciones y dependencias
+
+La sección **Sistema y dependencias** muestra la distribución detectada, el gestor de paquetes y cada dependencia con su estado. Si falta una:
+
+- Muestra el comando exacto para tu distribución.
+- Ofrece **Ejecutar comando en la terminal** (abre tu emulador de terminal con el comando) y **Copiar**.
+- **Recomprobar** vuelve a detectar todo; la interfaz también se actualiza sola al volver a la ventana.
+
+Sistemas reconocidos y comandos que genera:
+
+| Familia | Gestor | Paquetes del sistema |
+|---|---|---|
+| Fedora / RHEL / Rocky / AlmaLinux | `dnf` | `webkit2gtk4.1 git curl gcc-c++ make python3` |
+| Debian / Ubuntu / Mint / Pop!_OS | `apt-get` | `libwebkit2gtk-4.1-0 git curl build-essential python3` |
+| Arch / Manjaro | `pacman` | `webkit2gtk-4.1 git curl base-devel python` |
+| openSUSE / SLES | `zypper` | `libwebkit2gtk-4_1-0 git curl gcc-c++ make python3` |
+
+Para Node.js se usa **nvm** (instalación local, sin `sudo`): nvm + Node 24 + `npm install -g pnpm`. DSH DKN busca Node y pnpm en `PATH`, `~/.nvm`, `~/.volta` y `fnm`.
+
+Para compilar DeepSeek Harness se respeta el `packageManager` del proyecto (`pnpm@11.28.5`) mediante **corepack**, y se usa un almacén propio en `~/.cache/dsh-dkn/pnpm-store` para no depender de la configuración global de pnpm.
+
+### Requisitos
+
+| Requisito | Detalle |
+|---|---|
+| WebKitGTK 4.1 | Motor de la ventana; el AppImage no lo incluye |
+| FUSE 2 | `sudo dnf install fuse fuse-libs` para montar AppImages |
+| Node.js ≥ 24.9 | Lo detecta o lo instala el flujo de DSH |
+| pnpm | Se instala junto con Node si falta |
+| Git, curl, compilador y make | Necesarios para clonar y compilar DSH |
+| ~5 GB libres | Checkout (400 MB), `node_modules` y almacén de pnpm |
+| 10–15 minutos | Primera instalación de DSH (según red y CPU) |
+
+La ballenita es una adaptación del emblema de DeepSeek para esta herramienta personal. DSH DKN no es un producto oficial de DeepSeek.
+
+> **Nota sobre WebKitGTK:** es el motor con el que DSH DKN dibuja su propia ventana. Si no está instalado, el AppImage no puede abrir la interfaz para ofrecer el botón de instalación; instálalo primero con el comando de tu distribución (`sudo dnf install webkit2gtk4.1`, `sudo apt install libwebkit2gtk-4.1-0`, etc.).
+
+## Dónde se instala
+
+DSH DKN (sin `sudo`):
+
+```
+~/.local/share/dsh-dkn/dsh-dkn              ejecutable instalado (copia del AppImage)
+~/.local/share/dsh-dkn/install.json         versión y ruta de la compilación de DSH
+~/.local/share/applications/dsh-dkn.desktop entrada del lanzador de aplicaciones
+~/.local/share/icons/hicolor/.../dsh-dkn.*  icono (SVG y PNG 256 px)
+~/.config/dsh-dkn/config.json               preferencias (ruta de DSH)
+~/.local/state/dsh-dkn/logs/dsh-web.log     registro del servidor de DeepSeek Harness
+~/.local/state/dsh-dkn/logs/dsh-install.log registro del clonado y la compilación
+~/.cache/dsh-dkn/pnpm-store                almacén de pnpm para compilar DSH
+```
+
+DeepSeek Harness se instala en la carpeta que elijas (por defecto `~/deepseek-harness`). Puedes cambiar la ruta en cualquier momento y pulsar **Detectar**.
+
+## Cómo funciona
+
+```
+┌──────────────────────────── DSH DKN (Rust) ────────────────────────────┐
+│  GTK3 + WebKitGTK 4.1 (ventana nativa con barra de título e icono)     │
+│                                                                        │
+│  Servidor HTTP local 127.0.0.1:<aleatorio>  ──►  UI HTML/CSS           │
+│  (token por sesión, Host validado, CSP)          · splash / instalador │
+│                                                                        │
+│  Detección: distribución, gestor de paquetes, Node, pnpm, git,        │
+│             WebKitGTK, curl y herramientas de compilación              │
+│                                                                        │
+│  Instalar DSH:   terminal con sudo si faltan paquetes del sistema      │
+│                  → git clone → pnpm install → pnpm run build           │
+│                                                                        │
+│  Iniciar DSH:    node --import tsx/esm apps/cli/src/bin.ts web         │
+│                  --no-open --port N (cwd = checkout)                    │
+│                  se lee la URL con token y se carga en el webview      │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Sin Electron.** GTK3 + el WebKitGTK del sistema.
+- **Instalador real.** Copia el ejecutable, escribe el `.desktop`, instala iconos y refresca las cachés del escritorio.
+- **Dependencias guiadas.** Comandos específicos por distribución, apertura en terminal y comprobación periódica.
+- **Proceso controlado.** El servidor de DSH y la compilación corren en grupos de procesos propios y se detienen al cerrar DSH DKN o al cancelar.
+- **Seguridad.** Interfaz local con token por sesión, validación de `Host`, CSP estricta y comandos generados en el servidor (la UI nunca envía comandos arbitrarios).
+
+## Compilar desde el código
+
+```bash
+sudo dnf install rust cargo webkit2gtk4.1-devel gtk3-devel squashfs-tools curl
+cd Aplicación_DSH_DKN
+cargo build --release
+./scripts/package-appimage.sh
+```
+
+El AppImage se genera en `dist/`; `dist/SHA256SUMS` permite comprobar la descarga con `sha256sum -c`. Si compilas en un entorno sin los paquetes `-devel` y con un *sysroot* local de RPM, exporta antes `PKG_CONFIG_SYSROOT_DIR`, `PKG_CONFIG_LIBDIR` y `CARGO_HOME`/`CARGO_TARGET_DIR` (así se construyó el binario entregado).
+
+### Otros comandos útiles
+
+```bash
+cargo run --release -- --launcher        # lanzador sin instalar
+cargo run --release -- --installer       # instalador sin instalar
+cargo run --release -- --serve-only      # sirve la UI y no abre ventana
+cargo run --release -- --selftest        # hasta 18 comprobaciones en un directorio temporal
+./dist/DSH-DKN-1.0.1-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+```
+
+## Estructura
+
+```
+Aplicación_DSH_DKN/
+├── Cargo.toml
+├── Cargo.lock
+├── src/
+│   ├── main.rs        ventana GTK, barra de título, webview y capturas de depuración
+│   ├── app.rs         rutas XDG, detección, instalación y arranque de DSH
+│   ├── system.rs      distribución, dependencias, comandos y apertura de terminal
+│   ├── dsh_install.rs clonado, pnpm install, compilación y registro de DSH
+│   ├── server.rs      servidor HTTP local + API autenticada
+│   └── selftest.rs    comprobaciones sin ventana (incluye flujo simulado)
+├── assets/
+│   ├── ui.html        interfaz (HTML + CSS + JS sin dependencias)
+│   ├── dsh-dkn.svg    logotipo de la ballenita en rojo y negro
+│   ├── dsh-dkn-*.png  iconos para el lanzador y la ventana
+│   └── screenshots/   capturas reales de la app
+├── packaging/         AppRun y .desktop del AppImage
+├── scripts/            empaquetado del AppImage
+└── dist/               AppImage resultante y su SHA-256
+```
+
+## Solución de problemas
+
+- **Faltan dependencias**: usa los botones de la sección **Sistema y dependencias**; los comandos con `sudo` se ejecutan en una terminal. Después pulsa **Recomprobar**.
+- **No se abre ninguna terminal**: instala un emulador compatible (`ptyxis`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty`, `kitty`, `foot`, `wezterm`, `xterm`…) o copia el comando con el botón **Copiar**.
+- **La instalación de DSH falla**: revisa el registro de la propia ventana o `~/.local/state/dsh-dkn/logs/dsh-install.log`; los errores de red, permisos o compilación aparecen ahí.
+- **Node instalado pero no aparece**: pulsa **Recomprobar**; DSH DKN vuelve a buscar en `~/.nvm`, `~/.volta` y `fnm`.
+- **No arranca el servidor**: revisa `~/.local/state/dsh-dkn/logs/dsh-web.log` o el botón **Ver** del registro.
+- **El AppImage no se abre**: instala `fuse` y `fuse-libs`, o ejecútalo con `--appimage-extract-and-run`.
+- **No aparece el icono en el menú**: cierra y vuelve a abrir el menú de actividades; el instalador ejecuta `update-desktop-database` y `gtk-update-icon-cache` cuando están disponibles.

@@ -1,0 +1,1238 @@
+//! Estado de DSH DKN: rutas XDG, detección del entorno, instalación y lanzamiento.
+//!
+//! La instalación copia este ejecutable, el icono y una entrada de escritorio a
+//! los directorios del usuario. El lanzamiento arranca la compilación local de
+//! DeepSeek Harness como proceso hijo y extrae del registro la URL con token que
+//! el servidor Web imprime al arrancar.
+
+use crate::dsh_install::{self, InstallState};
+use crate::system::{self, Distro, SystemStatus};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const APP_NAME: &str = "DSH DKN";
+pub const APP_SLUG: &str = "dsh-dkn";
+pub const BUNDLED_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Versión mínima de Node.js que exige el motor de DeepSeek Harness.
+pub const MIN_NODE: (u32, u32, u32) = (24, 9, 0);
+pub const ICON_SVG: &str = include_str!("../assets/dsh-dkn.svg");
+pub const ICON_PNG: &[u8] = include_bytes!("../assets/dsh-dkn-256.png");
+pub const UI_HTML: &str = include_str!("../assets/ui.html");
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Installer,
+    Launcher,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Installer => "installer",
+            Mode::Launcher => "launcher",
+        }
+    }
+
+    pub fn window_title(self) -> &'static str {
+        match self {
+            Mode::Installer => "Instalador de DSH DKN",
+            Mode::Launcher => "DSH DKN",
+        }
+    }
+
+    pub fn app_id(self) -> &'static str {
+        match self {
+            Mode::Installer => "dev.dkn.DshDkn.Installer",
+            Mode::Launcher => "dev.dkn.DshDkn.Launcher",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Paths {
+    pub home: PathBuf,
+    pub data_dir: PathBuf,
+    pub app_dir: PathBuf,
+    pub binary: PathBuf,
+    pub manifest: PathBuf,
+    pub config_file: PathBuf,
+    pub log_file: PathBuf,
+    pub install_log_file: PathBuf,
+    pub pnpm_store_dir: PathBuf,
+    pub desktop_file: PathBuf,
+    pub icon_scalable: PathBuf,
+    pub icon_png: PathBuf,
+}
+
+impl Paths {
+    pub fn detect() -> Self {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let xdg = |var: &str, fallback: &str| -> PathBuf {
+            std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(fallback))
+        };
+        let data_dir = xdg("XDG_DATA_HOME", ".local/share");
+        let config_dir = xdg("XDG_CONFIG_HOME", ".config");
+        let state_dir = xdg("XDG_STATE_HOME", ".local/state");
+        let cache_dir = xdg("XDG_CACHE_HOME", ".cache");
+        let app_dir = data_dir.join(APP_SLUG);
+        let icon_dir = data_dir.join("icons/hicolor");
+        Self {
+            home,
+            data_dir: data_dir.clone(),
+            app_dir: app_dir.clone(),
+            binary: app_dir.join(APP_SLUG),
+            manifest: app_dir.join("install.json"),
+            config_file: config_dir.join(APP_SLUG).join("config.json"),
+            log_file: state_dir.join(APP_SLUG).join("logs/dsh-web.log"),
+            install_log_file: state_dir.join(APP_SLUG).join("logs/dsh-install.log"),
+            pnpm_store_dir: cache_dir.join(APP_SLUG).join("pnpm-store"),
+            desktop_file: data_dir.join("applications").join(format!("{APP_SLUG}.desktop")),
+            icon_scalable: icon_dir.join("scalable/apps").join(format!("{APP_SLUG}.svg")),
+            icon_png: icon_dir.join("256x256/apps").join(format!("{APP_SLUG}.png")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub dsh_root: Option<String>,
+    #[serde(default)]
+    pub node_bin: Option<String>,
+    #[serde(default)]
+    pub pnpm_bin: Option<String>,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into());
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub version: String,
+    pub installed_at: u64,
+    pub dsh_root: String,
+    pub payload: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Idle,
+    Starting,
+    Ready,
+    Failed,
+    Stopped,
+}
+
+#[derive(Default)]
+pub struct LaunchState {
+    pub phase: Option<Phase>,
+    pub url: Option<String>,
+    pub error: Option<String>,
+    pub port: Option<u16>,
+    pub command: Option<String>,
+    pub child: Option<Child>,
+}
+
+impl LaunchState {
+    pub fn phase(&self) -> Phase {
+        self.phase.unwrap_or(Phase::Idle)
+    }
+}
+
+pub struct App {
+    pub paths: Paths,
+    pub mode: Mode,
+    pub token: String,
+    ui_port: AtomicU16,
+    config: Mutex<Config>,
+    launch: Mutex<LaunchState>,
+    node_cache: Mutex<Option<NodeStatus>>,
+    roots_cache: Mutex<Option<Vec<String>>>,
+    system_cache: Mutex<Option<(Instant, SystemStatus)>>,
+    pub install: Mutex<InstallState>,
+    pub install_cancel: AtomicBool,
+    pub distro: Distro,
+    pub exiting: AtomicBool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct NodeStatus {
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub struct LaunchStatus {
+    pub phase: Phase,
+    pub url: Option<String>,
+    pub error: Option<String>,
+    pub command: Option<String>,
+    pub log: String,
+}
+
+#[derive(Serialize)]
+pub struct PathsStatus {
+    pub app_dir: String,
+    pub binary: String,
+    pub config: String,
+    pub log: String,
+    pub desktop: String,
+    pub icon: String,
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    pub mode: String,
+    pub bundled_version: String,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub installed_at: Option<u64>,
+    pub update_available: bool,
+    pub appimage: bool,
+    pub dsh_root: Option<String>,
+    pub dsh_roots: Vec<String>,
+    pub dsh_root_valid: bool,
+    pub has_tsx: bool,
+    pub has_web_dist: bool,
+    pub node: NodeStatus,
+    pub system: SystemStatus,
+    pub dsh_install: dsh_install::InstallView,
+    pub launch: LaunchStatus,
+    pub paths: PathsStatus,
+    pub desktop_installed: bool,
+    pub ui_port: u16,
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().to_string()
+}
+
+impl App {
+    pub fn new(mode: Mode) -> Arc<Self> {
+        let paths = Paths::detect();
+        let config = Config::load(&paths.config_file);
+        Arc::new(Self {
+            paths,
+            mode,
+            token: random_token(),
+            ui_port: AtomicU16::new(0),
+            config: Mutex::new(config),
+            launch: Mutex::new(LaunchState::default()),
+            node_cache: Mutex::new(None),
+            roots_cache: Mutex::new(None),
+            system_cache: Mutex::new(None),
+            install: Mutex::new(InstallState::default()),
+            install_cancel: AtomicBool::new(false),
+            distro: Distro::detect(),
+            exiting: AtomicBool::new(false),
+        })
+    }
+
+    pub fn set_ui_port(&self, port: u16) {
+        self.ui_port.store(port, Ordering::SeqCst);
+    }
+
+    pub fn ui_port(&self) -> u16 {
+        self.ui_port.load(Ordering::SeqCst)
+    }
+
+    pub fn launcher_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/?t={}&view=launcher",
+            self.ui_port(),
+            self.token
+        )
+    }
+
+    pub fn installer_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/?t={}&view=installer",
+            self.ui_port(),
+            self.token
+        )
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn installed_manifest(&self) -> Option<Manifest> {
+        let raw = fs::read_to_string(&self.paths.manifest).ok()?;
+        serde_json::from_str::<Manifest>(&raw).ok()
+    }
+
+    pub fn is_installed(&self) -> bool {
+        self.paths.binary.is_file() && self.installed_manifest().is_some()
+    }
+
+    pub fn log_tail(&self, max_lines: usize) -> String {
+        tail_file(&self.paths.log_file, max_lines)
+    }
+
+    fn cached_node(&self, cfg: &Config) -> NodeStatus {
+        if let Ok(guard) = self.node_cache.lock() {
+            if let Some(node) = guard.as_ref() {
+                return node.clone();
+            }
+        }
+        let node = self.find_node(cfg);
+        if let Ok(mut guard) = self.node_cache.lock() {
+            *guard = Some(node.clone());
+        }
+        node
+    }
+
+    fn cached_roots(&self, cfg: &Config) -> Vec<String> {
+        if let Ok(guard) = self.roots_cache.lock() {
+            if let Some(roots) = guard.as_ref() {
+                return roots.clone();
+            }
+        }
+        self.refresh_roots(cfg)
+    }
+
+    /// Invalida las detecciones cacheadas (Node, compilaciones locales y sistema).
+    pub fn invalidate_detection(&self) {
+        if let Ok(mut guard) = self.node_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.roots_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.system_cache.lock() {
+            *guard = None;
+        }
+    }
+
+    pub fn set_dsh_root(&self, root: &Path) {
+        if let Ok(mut config) = self.config.lock() {
+            config.dsh_root = Some(s(root));
+            let _ = config.save(&self.paths.config_file);
+        }
+        self.invalidate_detection();
+    }
+
+    /// Informe de dependencias del sistema, cacheado durante unos segundos.
+    pub fn system_status(&self, fresh: bool) -> SystemStatus {
+        if !fresh {
+            if let Ok(guard) = self.system_cache.lock() {
+                if let Some((at, status)) = guard.as_ref() {
+                    if at.elapsed() < Duration::from_secs(4) {
+                        return status.clone();
+                    }
+                }
+            }
+        }
+        let cfg = self.config();
+        // La detección de Node se refresca junto al informe para que una
+        // instalación reciente aparezca sin reiniciar DSH DKN.
+        let node = self.find_node(&cfg);
+        if let Ok(mut guard) = self.node_cache.lock() {
+            *guard = Some(node.clone());
+        }
+        let status = system::build(&self.distro, &node, &self.paths.home);
+        if let Ok(mut guard) = self.system_cache.lock() {
+            *guard = Some((Instant::now(), status.clone()));
+        }
+        status
+    }
+
+    /// Vuelve a barrer el sistema en busca de compilaciones locales y guarda el resultado.
+    pub fn refresh_roots(&self, cfg: &Config) -> Vec<String> {
+        let roots = self.detect_roots(cfg);
+        if let Ok(mut guard) = self.roots_cache.lock() {
+            *guard = Some(roots.clone());
+        }
+        roots
+    }
+
+    pub fn status(&self) -> Status {
+        let cfg = self.config();
+        let manifest = self.installed_manifest();
+        let installed = self.is_installed();
+        let roots = self.cached_roots(&cfg);
+        let root = cfg
+            .dsh_root
+            .clone()
+            .filter(|r| Path::new(r).is_dir())
+            .or_else(|| roots.first().cloned());
+        let root_path = root.as_ref().map(PathBuf::from);
+        let root_valid = root_path
+            .as_ref()
+            .map(|p| validate_dsh_root(p).is_ok())
+            .unwrap_or(false);
+        let has_tsx = root_path
+            .as_ref()
+            .map(|p| p.join("node_modules/tsx/package.json").is_file())
+            .unwrap_or(false);
+        let has_web_dist = root_path
+            .as_ref()
+            .map(|p| p.join("apps/web/dist/index.html").is_file())
+            .unwrap_or(false);
+        let launch = self.launch.lock().map(|l| l.phase()).unwrap_or(Phase::Idle);
+        let (url, error, command) = self
+            .launch
+            .lock()
+            .map(|l| (l.url.clone(), l.error.clone(), l.command.clone()))
+            .unwrap_or((None, None, None));
+        let system = self.system_status(false);
+        let node = self.cached_node(&cfg);
+        Status {
+            mode: self.mode.as_str().to_string(),
+            bundled_version: BUNDLED_VERSION.to_string(),
+            installed,
+            installed_version: manifest.as_ref().map(|m| m.version.clone()),
+            installed_at: manifest.as_ref().map(|m| m.installed_at),
+            update_available: manifest
+                .as_ref()
+                .map(|m| m.version != BUNDLED_VERSION)
+                .unwrap_or(false),
+            appimage: std::env::var_os("APPIMAGE").is_some(),
+            dsh_root: root,
+            dsh_roots: roots,
+            dsh_root_valid: root_valid,
+            has_tsx,
+            has_web_dist,
+            node,
+            system,
+            dsh_install: dsh_install::view(self),
+            launch: LaunchStatus {
+                phase: launch,
+                url,
+                error,
+                command,
+                log: self.log_tail(40),
+            },
+            paths: PathsStatus {
+                app_dir: s(&self.paths.app_dir),
+                binary: s(&self.paths.binary),
+                config: s(&self.paths.config_file),
+                log: s(&self.paths.log_file),
+                desktop: s(&self.paths.desktop_file),
+                icon: s(&self.paths.icon_scalable),
+            },
+            desktop_installed: self.paths.desktop_file.is_file(),
+            ui_port: self.ui_port(),
+        }
+    }
+
+    pub fn detect_roots(&self, cfg: &Config) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let mut push = |p: PathBuf| {
+            if validate_dsh_root(&p).is_ok() {
+                let canonical = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+                if seen.insert(canonical) {
+                    out.push(s(&p));
+                }
+            }
+        };
+        if let Some(env_root) = std::env::var_os("DSH_DKN_ROOT") {
+            push(PathBuf::from(env_root));
+        }
+        if let Some(root) = &cfg.dsh_root {
+            push(PathBuf::from(root));
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            push(cwd.clone());
+            push(cwd.join("deepseek-harness"));
+        }
+        for base in [
+            self.paths.home.join("deepseek-harness"),
+            self.paths.home.join("dev/deepseek-harness"),
+            self.paths.home.join("projects/deepseek-harness"),
+            self.paths.home.join("src/deepseek-harness"),
+            self.paths.home.join("git/deepseek-harness"),
+            self.paths.home.join("code/deepseek-harness"),
+        ] {
+            push(base);
+        }
+        // Barrido superficial del home: directorios cuyo nombre sugiere el checkout.
+        if let Ok(entries) = fs::read_dir(&self.paths.home) {
+            for entry in entries.flatten().take(400) {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.contains("deepseek") || name.contains("harness") {
+                    push(path.clone());
+                }
+                if let Ok(children) = fs::read_dir(&path) {
+                    for child in children.flatten().take(80) {
+                        let child_name = child.file_name().to_string_lossy().to_lowercase();
+                        if child_name.contains("deepseek") || child_name.contains("harness") {
+                            push(child.path());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn node_candidates(&self, cfg: &Config) -> Vec<PathBuf> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(bin) = &cfg.node_bin {
+            candidates.push(PathBuf::from(bin));
+        }
+        if let Some(path_env) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                candidates.push(dir.join("node"));
+            }
+        }
+        let nvm = self.paths.home.join(".nvm/versions/node");
+        if let Ok(entries) = fs::read_dir(nvm) {
+            let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            versions.sort();
+            for dir in versions {
+                candidates.push(dir.join("bin/node"));
+            }
+        }
+        let fnm = self.paths.home.join(".local/share/fnm/node-versions");
+        if let Ok(entries) = fs::read_dir(fnm) {
+            for entry in entries.flatten() {
+                candidates.push(entry.path().join("installation/bin/node"));
+            }
+        }
+        candidates.push(self.paths.home.join(".volta/bin/node"));
+        candidates.push(PathBuf::from("/usr/local/bin/node"));
+        candidates.push(PathBuf::from("/usr/bin/node"));
+
+        let mut unique: Vec<PathBuf> = Vec::new();
+        for candidate in candidates {
+            let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
+            if resolved.is_file() && !unique.iter().any(|u| u == &resolved) {
+                unique.push(resolved);
+            }
+        }
+        unique
+    }
+
+    pub fn find_node(&self, cfg: &Config) -> NodeStatus {
+        let mut best: Option<(u32, u32, u32, PathBuf, String)> = None;
+        for candidate in self.node_candidates(cfg) {
+            let Ok(output) = Command::new(&candidate)
+                .arg("-v")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+            else {
+                continue;
+            };
+            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let Some(parsed) = parse_version(&version) else {
+                continue;
+            };
+            let better = best
+                .as_ref()
+                .map(|(a, b, c, _, _)| (parsed.0, parsed.1, parsed.2) > (*a, *b, *c))
+                .unwrap_or(true);
+            if better {
+                best = Some((parsed.0, parsed.1, parsed.2, candidate, version));
+            }
+        }
+        match best {
+            Some((major, minor, patch, path, version)) => {
+                let ok = (major, minor, patch) >= MIN_NODE;
+                let message = if ok {
+                    format!("Node.js {version} listo.")
+                } else {
+                    format!(
+                        "Node.js {version} es demasiado antiguo: DeepSeek Harness necesita 24.9 o superior."
+                    )
+                };
+                NodeStatus {
+                    path: Some(s(&path)),
+                    version: Some(version),
+                    ok,
+                    message,
+                }
+            }
+            None => NodeStatus {
+                path: None,
+                version: None,
+                ok: false,
+                message: "No se encontró Node.js. Instala Node.js 24.9 o superior.".into(),
+            },
+        }
+    }
+
+    pub fn find_pnpm(&self, cfg: &Config) -> Option<PathBuf> {
+        if let Some(bin) = &cfg.pnpm_bin {
+            let candidate = PathBuf::from(bin);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        system::find_pnpm(&self.paths.home)
+    }
+
+    /// Programa y argumentos previos para ejecutar pnpm (o corepack pnpm).
+    pub fn pnpm_command(&self, cfg: &Config) -> Option<(PathBuf, Vec<String>)> {
+        if let Some(pnpm) = self.find_pnpm(cfg) {
+            return Some((pnpm, Vec::new()));
+        }
+        system::find_corepack(&self.paths.home)
+            .map(|corepack| (corepack, vec!["pnpm".to_string()]))
+    }
+
+    pub fn install_log_tail(&self, max_lines: usize) -> String {
+        tail_file(&self.paths.install_log_file, max_lines)
+    }
+
+    pub fn shutdown(&self) {
+        self.stop_launch();
+        self.cancel_dsh_install();
+    }
+
+    pub fn install(&self, root: Option<&str>) -> Result<String, String> {
+        let cfg = self.config();
+        let root = root
+            .map(str::to_string)
+            .or(cfg.dsh_root.clone())
+            .ok_or_else(|| "Elige la carpeta de tu compilación local de DeepSeek Harness.".to_string())?;
+        let root_path = PathBuf::from(&root);
+        validate_dsh_root(&root_path)?;
+        let root_abs = fs::canonicalize(&root_path).unwrap_or(root_path);
+
+        fs::create_dir_all(&self.paths.app_dir).map_err(|e| {
+            format!(
+                "No se pudo crear {}: {e}",
+                self.paths.app_dir.display()
+            )
+        })?;
+
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo localizar el ejecutable actual: {e}"))?;
+        let same = fs::canonicalize(&exe).ok()
+            == fs::canonicalize(&self.paths.binary).ok();
+        if !same {
+            let tmp = self.paths.app_dir.join(".dsh-dkn.new");
+            fs::copy(&exe, &tmp).map_err(|e| {
+                format!(
+                    "No se pudo copiar el ejecutable a {}: {e}",
+                    tmp.display()
+                )
+            })?;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("No se pudo marcar el ejecutable como ejecutable: {e}"))?;
+            fs::rename(&tmp, &self.paths.binary)
+                .map_err(|e| format!("No se pudo instalar el ejecutable: {e}"))?;
+        }
+
+        for (path, bytes) in [
+            (&self.paths.icon_scalable, ICON_SVG.as_bytes().to_vec()),
+            (&self.paths.icon_png, ICON_PNG.to_vec()),
+        ] {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("No se pudo crear {}: {e}", parent.display()))?;
+            }
+            fs::write(path, bytes)
+                .map_err(|e| format!("No se pudo escribir {}: {e}", path.display()))?;
+        }
+
+        if let Some(parent) = self.paths.desktop_file.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("No se pudo crear {}: {e}", parent.display()))?;
+        }
+        fs::write(&self.paths.desktop_file, self.desktop_entry())
+            .map_err(|e| format!("No se pudo escribir la entrada de escritorio: {e}"))?;
+
+        let manifest = Manifest {
+            version: BUNDLED_VERSION.to_string(),
+            installed_at: now_unix(),
+            dsh_root: s(&root_abs),
+            payload: if std::env::var_os("APPIMAGE").is_some() {
+                "appimage".into()
+            } else {
+                "local".into()
+            },
+        };
+        let manifest_json =
+            serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".into());
+        fs::write(&self.paths.manifest, manifest_json)
+            .map_err(|e| format!("No se pudo escribir el manifiesto de instalación: {e}"))?;
+
+        {
+            let mut config = self.config.lock().map_err(|_| "Estado bloqueado".to_string())?;
+            config.dsh_root = Some(s(&root_abs));
+            let _ = config.save(&self.paths.config_file);
+        }
+        if let Ok(mut guard) = self.roots_cache.lock() {
+            *guard = None;
+        }
+
+        refresh_desktop_caches(&self.paths);
+        Ok(format!(
+            "DSH DKN {BUNDLED_VERSION} instalado. Ya aparece en tu lanzador de aplicaciones."
+        ))
+    }
+
+    pub fn uninstall(&self) -> Result<String, String> {
+        self.stop_launch();
+        let mut removed = 0usize;
+        for path in [
+            self.paths.desktop_file.clone(),
+            self.paths.icon_scalable.clone(),
+            self.paths.icon_png.clone(),
+        ] {
+            if path.exists() {
+                fs::remove_file(&path)
+                    .map_err(|e| format!("No se pudo borrar {}: {e}", path.display()))?;
+                removed += 1;
+            }
+        }
+        if self.paths.app_dir.exists() {
+            fs::remove_dir_all(&self.paths.app_dir).map_err(|e| {
+                format!(
+                    "No se pudo borrar {}: {e}",
+                    self.paths.app_dir.display()
+                )
+            })?;
+            removed += 1;
+        }
+        refresh_desktop_caches(&self.paths);
+        if removed == 0 {
+            Ok("DSH DKN no estaba instalado en este equipo.".into())
+        } else {
+            Ok("DSH DKN se desinstaló. Tu configuración y registros se conservaron.".into())
+        }
+    }
+
+    fn desktop_entry(&self) -> String {
+        format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Version=1.0\n\
+             Name={APP_NAME}\n\
+             GenericName=Lanzador de DeepSeek Harness\n\
+             Comment=Abre tu compilación local de DeepSeek Harness en una ventana propia\n\
+             Exec={} --launcher\n\
+             TryExec={}\n\
+             Icon={APP_SLUG}\n\
+             Terminal=false\n\
+             Categories=Development;\n\
+             Keywords=deepseek;harness;dsh;ia;ai;\n\
+             StartupNotify=true\n\
+             StartupWMClass={APP_SLUG}\n",
+            quote_exec(&self.paths.binary),
+            quote_exec(&self.paths.binary)
+        )
+    }
+
+    pub fn validate_root(&self, root: &str) -> Result<(), String> {
+        validate_dsh_root(Path::new(root))
+    }
+
+    pub fn start_launch(self: &Arc<Self>, root: Option<String>) -> Result<(), String> {
+        let cfg = self.config();
+        let root = root
+            .filter(|r| !r.trim().is_empty())
+            .or(cfg.dsh_root.clone())
+            .or_else(|| self.cached_roots(&cfg).into_iter().next())
+            .ok_or_else(|| {
+                "No se encontró una compilación local de DeepSeek Harness. Indícala en el instalador."
+                    .to_string()
+            })?;
+        let root_path = PathBuf::from(&root);
+        validate_dsh_root(&root_path)?;
+        if let Ok(mut config) = self.config.lock() {
+            if config.dsh_root.as_deref() != Some(root.as_str()) {
+                config.dsh_root = Some(root.clone());
+                let _ = config.save(&self.paths.config_file);
+            }
+        }
+        if let Ok(mut guard) = self.roots_cache.lock() {
+            *guard = None;
+        }
+
+        {
+            let mut state = self.launch.lock().map_err(|_| "Estado bloqueado")?;
+            if state.phase() == Phase::Starting {
+                return Err("DeepSeek Harness ya se está iniciando.".into());
+            }
+            if state.phase() == Phase::Ready && state.url.is_some() {
+                return Ok(());
+            }
+            if let Some(child) = state.child.take() {
+                terminate(child);
+            }
+            state.phase = Some(Phase::Starting);
+            state.url = None;
+            state.error = None;
+            state.command = None;
+            state.port = None;
+        }
+
+        let result = self.spawn_dsh(&cfg, &root_path);
+        if let Err(error) = &result {
+            if let Ok(mut state) = self.launch.lock() {
+                state.phase = Some(Phase::Failed);
+                state.error = Some(error.clone());
+            }
+        }
+        result
+    }
+
+    fn spawn_dsh(self: &Arc<Self>, cfg: &Config, root: &Path) -> Result<(), String> {
+        let node = self.find_node(cfg);
+        if !node.ok {
+            return Err(node.message);
+        }
+        let node_path = node.path.clone().unwrap_or_default();
+        let port = free_port()?;
+        let uses_tsx = root.join("node_modules/tsx/package.json").is_file();
+
+        let pnpm = if uses_tsx { None } else { self.pnpm_command(cfg) };
+        let (program, args): (PathBuf, Vec<String>) = if uses_tsx {
+            (
+                PathBuf::from(&node_path),
+                vec![
+                    "--import".into(),
+                    "tsx/esm".into(),
+                    "apps/cli/src/bin.ts".into(),
+                    "web".into(),
+                    "--no-open".into(),
+                    "--port".into(),
+                    port.to_string(),
+                ],
+            )
+        } else if let Some((pnpm, prefix)) = pnpm {
+            let mut args = prefix;
+            args.extend([
+                "dsh".to_string(),
+                "web".to_string(),
+                "--no-open".to_string(),
+                "--port".to_string(),
+                port.to_string(),
+            ]);
+            (pnpm, args)
+        } else {
+            return Err(
+                "Falta `node_modules/tsx` en la compilación local y no se encontró pnpm. Ejecuta `pnpm install` en la carpeta del proyecto."
+                    .to_string(),
+            );
+        };
+
+        let mut command = Command::new(&program);
+        command.args(&args);
+
+        let node_dir = Path::new(&node_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let mut path_env = node_dir.to_string_lossy().to_string();
+        if let Some(existing) = std::env::var_os("PATH") {
+            path_env.push(':');
+            path_env.push_str(&existing.to_string_lossy());
+        }
+
+        command
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("PATH", path_env)
+            .env("NO_COLOR", "1")
+            .env("FORCE_COLOR", "0")
+            .env("CLICOLOR", "0")
+            .env("DSH_DKN_LAUNCHER", "1");
+        if let Some(env_path) = std::env::var_os("DSH_HOME") {
+            command.env("DSH_HOME", env_path);
+        }
+
+        let display = format!(
+            "{} {}",
+            program
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| program.to_string_lossy().to_string()),
+            args.join(" ")
+        );
+
+        if let Some(parent) = self.paths.log_file.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("No se pudo crear el registro en {}: {e}", parent.display()))?;
+        }
+        let log = File::create(&self.paths.log_file)
+            .map_err(|e| format!("No se pudo crear {}: {e}", self.paths.log_file.display()))?;
+        let log = Arc::new(Mutex::new(log));
+        if let Ok(mut file) = log.lock() {
+            let _ = writeln!(file, "$ {display}");
+            let _ = file.flush();
+        }
+
+        command.process_group(0);
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("No se pudo iniciar DeepSeek Harness: {e}"))?;
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        {
+            let mut state = self.launch.lock().map_err(|_| "Estado bloqueado")?;
+            state.child = Some(child);
+            state.port = Some(port);
+            state.command = Some(display);
+        }
+
+        if let Some(stdout) = stdout {
+            pump_log(self.clone(), stdout, log.clone());
+        }
+        if let Some(stderr) = stderr {
+            pump_log(self.clone(), stderr, log.clone());
+        }
+        monitor_child(self.clone());
+        Ok(())
+    }
+
+    pub fn stop_launch(&self) {
+        let Ok(mut state) = self.launch.lock() else {
+            return;
+        };
+        if let Some(child) = state.child.take() {
+            terminate(child);
+        }
+        if matches!(state.phase(), Phase::Starting | Phase::Ready) {
+            state.phase = Some(Phase::Stopped);
+        }
+        state.url = None;
+    }
+
+    pub fn open_in_browser(&self, url: &str) -> Result<(), String> {
+        Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo abrir el navegador: {e}"))
+    }
+
+    pub fn open_installed_app(&self) -> Result<(), String> {
+        if !self.paths.binary.is_file() {
+            return Err("DSH DKN todavía no está instalado.".into());
+        }
+        let mut command = Command::new(&self.paths.binary);
+        command
+            .arg("--launcher")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Sesión propia para que DSH DKN sobreviva al cierre del instalador.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        command
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo abrir DSH DKN: {e}"))
+    }
+}
+
+pub fn validate_dsh_root(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err(format!("La ruta no existe o no es una carpeta: {}", path.display()));
+    }
+    if !path.join("package.json").is_file() {
+        return Err(format!(
+            "{} no parece la raíz de DeepSeek Harness: falta package.json.",
+            path.display()
+        ));
+    }
+    if !path.join("apps/cli/src/bin.ts").is_file() {
+        return Err(format!(
+            "{} no contiene apps/cli/src/bin.ts, la entrada de la compilación local de DSH.",
+            path.display()
+        ));
+    }
+    if !path.join("node_modules").is_dir() {
+        return Err(format!(
+            "{} no tiene node_modules. Ejecuta `pnpm install` dentro de esa carpeta.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn tail_file(path: &Path, max_lines: usize) -> String {
+    let Ok(mut file) = File::open(path) else {
+        return String::new();
+    };
+    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let window = 256 * 1024;
+    if length > window {
+        let _ = file.seek(SeekFrom::Start(length - window));
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let raw = String::from_utf8_lossy(&bytes).to_string();
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = text.trim().trim_start_matches('v');
+    let mut parts = trimmed.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts
+        .next()
+        .unwrap_or("0")
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_token() -> String {
+    let mut bytes = [0u8; 24];
+    if let Ok(mut file) = File::open("/dev/urandom") {
+        let _ = file.read_exact(&mut bytes);
+    } else {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id() as u128;
+        let mixed = nanos ^ (pid << 64) ^ 0x9e37_79b9_7f4a_7c15;
+        bytes[..16].copy_from_slice(&mixed.to_le_bytes());
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn quote_exec(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if raw.chars().any(|c| matches!(c, ' ' | '"' | '\'' | '\\' | '$' | '`')) {
+        format!("\"{}\"", raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`"))
+    } else {
+        raw.to_string()
+    }
+}
+
+fn free_port() -> Result<u16, String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("No se pudo reservar un puerto local: {e}"))?;
+    listener
+        .local_addr()
+        .map(|addr| addr.port())
+        .map_err(|e| format!("No se pudo leer el puerto reservado: {e}"))
+}
+
+/// Detiene el servidor y todo su árbol (pnpm, node) mediante su grupo de procesos.
+fn terminate(mut child: Child) {
+    let pid = child.id() as i32;
+    unsafe {
+        libc::kill(-pid, libc::SIGTERM);
+    }
+    thread::spawn(move || {
+        for _ in 0..40 {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(_) => return,
+            }
+        }
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+        let _ = child.wait();
+    });
+}
+
+fn pump_log(app: Arc<App>, stream: impl Read + Send + 'static, log: Arc<Mutex<File>>) {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let clean = strip_ansi(line.trim_end_matches(['\r', '\n']));
+                    if let Ok(mut file) = log.lock() {
+                        let _ = writeln!(file, "{clean}");
+                        let _ = file.flush();
+                    }
+                    if let Some(url) = extract_dsh_url(&clean) {
+                        if let Ok(mut state) = app.launch.lock() {
+                            if state.phase() == Phase::Starting {
+                                state.phase = Some(Phase::Ready);
+                                state.port = url_port(&url);
+                                state.url = Some(url);
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn monitor_child(app: Arc<App>) {
+    thread::spawn(move || {
+        let start = Instant::now();
+        loop {
+            thread::sleep(Duration::from_millis(250));
+            if app.exiting.load(Ordering::SeqCst) {
+                return;
+            }
+            let Ok(mut state) = app.launch.lock() else {
+                return;
+            };
+            let Some(child) = state.child.as_mut() else {
+                return;
+            };
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    state.child = None;
+                    if state.phase() == Phase::Starting {
+                        state.phase = Some(Phase::Failed);
+                        state.error = Some(format!(
+                            "El servidor de DeepSeek Harness terminó antes de estar listo (código {}). Revisa el registro.",
+                            status.code().unwrap_or(-1)
+                        ));
+                    } else if state.phase() == Phase::Ready {
+                        state.phase = Some(Phase::Stopped);
+                        state.url = None;
+                    }
+                    return;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    state.phase = Some(Phase::Failed);
+                    state.error = Some(format!("No se pudo vigilar el servidor: {error}"));
+                    return;
+                }
+            }
+            if state.phase() == Phase::Starting && start.elapsed() > Duration::from_secs(240) {
+                state.phase = Some(Phase::Failed);
+                state.error = Some(
+                    "DeepSeek Harness tardó más de 4 minutos en arrancar. Revisa el registro."
+                        .into(),
+                );
+                if let Some(child) = state.child.take() {
+                    terminate(child);
+                }
+                return;
+            }
+        }
+    });
+}
+
+pub fn extract_dsh_url(line: &str) -> Option<String> {
+    let start = line
+        .find("http://127.0.0.1:")
+        .or_else(|| line.find("http://localhost:"))?;
+    let rest = &line[start..];
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '>')
+        .unwrap_or(rest.len());
+    let url = &rest[..end];
+    if url.contains("token=") {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+fn url_port(url: &str) -> Option<u16> {
+    let host = url.split("://").nth(1)?.split('/').next()?;
+    host.rsplit(':').next()?.parse().ok()
+}
+
+pub fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn refresh_desktop_caches(paths: &Paths) {
+    let applications = paths.data_dir.join("applications");
+    let _ = Command::new("update-desktop-database")
+        .arg(&applications)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("gtk-update-icon-cache")
+        .arg("-f")
+        .arg("-t")
+        .arg(paths.data_dir.join("icons/hicolor"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Logs de arranque disponibles en la interfaz sin exponer el token de sesión.
+pub fn sanitize_log(text: &str, token: &str) -> String {
+    text.replace(token, "••••••")
+}

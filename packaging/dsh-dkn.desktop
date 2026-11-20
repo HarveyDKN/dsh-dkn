@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DSH DKN
+GenericName=Instalador de DeepSeek Harness
+Comment=Instala, actualiza o desinstala DSH DKN y abre tu compilación local de DeepSeek Harness
+Exec=dsh-dkn --installer
+TryExec=dsh-dkn
+Icon=dsh-dkn
+Terminal=false
+Categories=Development;
+Keywords=deepseek;harness;dsh;ia;ai;
+StartupNotify=true
+StartupWMClass=dsh-dkn
+X-AppImage-Name=DSH DKN
+X-AppImage-Version=@VERSION@

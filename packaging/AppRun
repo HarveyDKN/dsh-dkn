@@ -1,0 +1,6 @@
+#!/bin/sh
+# Punto de entrada del AppImage: ejecuta el binario incluido con el entorno del
+# runtime de AppImage intacto (APPIMAGE, APPDIR, OWD).
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="${APPDIR:-$HERE}"
+exec "$HERE/usr/bin/dsh-dkn" "$@"

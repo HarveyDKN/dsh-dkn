@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="dkn-token" content="__TOKEN__">
+<title>DSH DKN</title>
+<style>
+  :root {
+    --bg: #06060a;
+    --panel: rgba(255, 255, 255, 0.035);
+    --panel-2: rgba(255, 255, 255, 0.022);
+    --text: #f3f3f7;
+    --muted: #9696a4;
+    --line: rgba(255, 255, 255, 0.075);
+    --red: #ff2f2f;
+    --red-soft: #ff6a58;
+    --red-deep: #a80010;
+    --green: #3cd99a;
+    --amber: #ffb020;
+    --danger: #ff5a5a;
+    --radius: 18px;
+    --shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+    font-synthesis: none;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100%;
+    color: var(--text);
+    background:
+      radial-gradient(920px 540px at 12% -12%, rgba(255, 45, 45, 0.17), transparent 62%),
+      radial-gradient(760px 520px at 102% -4%, rgba(255, 106, 88, 0.075), transparent 58%),
+      radial-gradient(900px 700px at 50% 118%, rgba(168, 0, 16, 0.10), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: rgba(255, 45, 45, 0.35); }
+  button, input { font: inherit; }
+  .mono { font-family: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace; }
+
+  .topbar {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 40px 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand img {
+    width: 34px; height: 34px; border-radius: 10px;
+    box-shadow: 0 10px 26px rgba(255, 45, 45, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  }
+  .brand .name { font-weight: 660; letter-spacing: 0.02em; }
+  .brand .sep { color: var(--muted); opacity: 0.6; }
+  .brand .sub { color: var(--muted); font-size: 13.5px; white-space: nowrap; transition: color .2s ease; }
+  .brand .sub[aria-busy="true"] { color: var(--red-soft); }
+  .top-actions { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    font-size: 12px; color: var(--muted);
+    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025);
+    padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+  }
+
+  main { max-width: 1120px; margin: 0 auto; padding: 10px 40px 72px; }
+  .view[hidden] { display: none; }
+
+  .btn {
+    position: relative;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text);
+    padding: 10px 18px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: transform .16s ease, background .16s ease, border-color .16s ease, box-shadow .16s ease, opacity .16s ease;
+    -webkit-user-select: none; user-select: none;
+    white-space: nowrap;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.075); transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn:focus-visible { outline: 2px solid var(--red-soft); outline-offset: 3px; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .btn svg { width: 17px; height: 17px; flex: none; }
+  .btn.primary {
+    border: none;
+    background: linear-gradient(180deg, #ff5043 0%, #e00f1c 55%, #a80010 100%);
+    box-shadow: 0 14px 40px rgba(255, 45, 45, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn.primary:hover { box-shadow: 0 18px 48px rgba(255, 45, 45, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+  .btn.big { padding: 16px 30px; font-size: 16.5px; border-radius: 15px; min-width: 296px; }
+  .btn.ghost { background: rgba(255, 255, 255, 0.025); }
+  .btn.danger { color: #ff9d9d; border-color: rgba(255, 90, 90, 0.28); background: rgba(255, 60, 60, 0.06); }
+  .btn.danger:hover { background: rgba(255, 60, 60, 0.13); border-color: rgba(255, 90, 90, 0.5); }
+  .btn.small { padding: 6px 12px; font-size: 13px; border-radius: 9px; }
+  .btn .spinner { display: none; }
+  .btn.busy .spinner { display: inline-block; }
+  .btn.busy svg.icon { display: none; }
+
+  .spinner {
+    width: 15px; height: 15px; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.32);
+    border-top-color: #fff;
+    animation: spin 0.75s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-7px); }
+  }
+
+  /* Lanzador */
+  .hero { text-align: center; padding: 34px 0 6px; }
+  .logo-wrap { position: relative; width: 164px; height: 164px; margin: 0 auto 24px; }
+  .logo-wrap::before {
+    content: ""; position: absolute; inset: -34px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 45, 45, 0.30), transparent 66%);
+    z-index: 0;
+  }
+  .logo-wrap img {
+    position: relative; z-index: 1;
+    width: 100%; height: 100%; border-radius: 40px;
+    box-shadow: 0 28px 90px rgba(255, 45, 45, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    animation: float 7.5s ease-in-out infinite;
+  }
+  h1 { margin: 0 0 10px; font-size: clamp(36px, 5vw, 54px); letter-spacing: -0.025em; line-height: 1.02; }
+  h1 .accent { color: var(--red-soft); }
+  .tagline { max-width: 580px; margin: 0 auto 30px; color: var(--muted); font-size: 17px; }
+  .cta { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .launch-status { min-height: 22px; color: var(--muted); font-size: 13.5px; margin: 6px 0 0; }
+  .launch-status.ok { color: var(--green); }
+  .launch-status.bad { color: var(--danger); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 36px; }
+  .card {
+    background: linear-gradient(180deg, var(--panel), var(--panel-2));
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.25);
+    min-width: 0;
+  }
+  .card .k {
+    display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.09em;
+    color: var(--muted); font-weight: 600; margin-bottom: 8px;
+  }
+  .card .v { display: block; font-size: 14.5px; overflow-wrap: anywhere; }
+  .card .v.mono { font-size: 12.5px; color: #d8d8e2; }
+  .card .meta { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted); vertical-align: 1px; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 12px rgba(60, 217, 154, 0.55); }
+  .dot.bad { background: var(--danger); box-shadow: 0 0 12px rgba(255, 90, 90, 0.5); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 12px rgba(255, 176, 32, 0.45); }
+
+  /* Instalador */
+  .section-head { margin: 22px 0 20px; }
+  .section-head h1 { font-size: clamp(30px, 4vw, 42px); margin-bottom: 10px; }
+  .section-head p { color: var(--muted); max-width: 700px; margin: 0; }
+  .installer-stack { display: flex; flex-direction: column; gap: 16px; margin-top: 26px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .card-head .k { margin-bottom: 0; }
+  .deps { display: flex; flex-direction: column; gap: 10px; }
+  .dep {
+    display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; justify-content: space-between;
+    padding: 11px 13px; border: 1px solid var(--line); border-radius: 13px;
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .dep.missing { border-color: rgba(255, 176, 32, 0.24); background: rgba(255, 176, 32, 0.035); }
+  .dep-main { display: flex; gap: 9px; flex: 1 1 280px; min-width: 0; }
+  .dep-name { font-size: 14px; }
+  .dep-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .dep-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  code.cmd {
+    font-family: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 11.5px; color: #d6d6e0; background: rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 8px;
+    padding: 6px 9px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .install-progress {
+    display: flex; align-items: center; gap: 9px; margin-top: 12px;
+    padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px;
+    background: rgba(255, 255, 255, 0.025); font-size: 13.5px; color: #dedee6;
+  }
+  .install-progress.bad { border-color: rgba(255, 90, 90, 0.3); background: rgba(255, 90, 90, 0.06); color: #ffb1b1; }
+  .install-progress.ok { border-color: rgba(60, 217, 154, 0.3); background: rgba(60, 217, 154, 0.06); color: #a9f3d4; }
+  .dep .dot { margin-right: 0; flex: none; margin-top: 6px; }
+  @media (max-width: 720px) { .dep-actions { width: 100%; } }
+
+  .status-card { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding: 24px 26px; }
+  .status-main { min-width: 0; }
+  .big-status { display: block; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; margin: 2px 0 4px; }
+  .big-status .accent { color: var(--red-soft); }
+  .status-sub { color: var(--muted); font-size: 13.5px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .field-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input[type="text"] {
+    flex: 1 1 320px; min-width: 0;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 11px;
+    padding: 11px 14px;
+    outline: none;
+    transition: border-color .16s ease, box-shadow .16s ease;
+    font-family: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 13px;
+  }
+  input[type="text"]:focus { border-color: rgba(255, 45, 45, 0.65); box-shadow: 0 0 0 3px rgba(255, 45, 45, 0.13); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip {
+    border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
+    color: #d6d6e0; border-radius: 999px; padding: 5px 12px; font-size: 12px;
+    cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .chip:hover { border-color: rgba(255, 45, 45, 0.45); background: rgba(255, 45, 45, 0.08); }
+  .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  .hint.ok { color: var(--green); }
+  .hint.bad { color: var(--danger); }
+  .checklist { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 10px; }
+  .checklist li { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; color: #cfcfda; }
+  .checklist .label { color: var(--muted); font-size: 12px; margin-left: auto; text-align: right; }
+
+  .log-card { padding: 16px 20px; }
+  .log-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .log-head .title { font-size: 11.5px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .log-head .tools { display: flex; gap: 8px; }
+  pre.log {
+    margin: 12px 0 0; padding: 14px 16px;
+    background: rgba(0, 0, 0, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    color: #c9c9d4;
+    font-size: 12px; line-height: 1.65;
+    max-height: 240px; overflow: auto;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  pre.log[hidden] { display: none; }
+  .muted { color: var(--muted); }
+
+  footer {
+    max-width: 1120px; margin: 0 auto; padding: 0 40px 34px;
+    color: #6c6c7a; font-size: 12px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  footer .mono { font-size: 11.5px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px);
+    background: #14141b; border: 1px solid var(--line); border-left: 3px solid var(--red);
+    border-radius: 12px; padding: 12px 18px; max-width: min(560px, calc(100vw - 40px));
+    box-shadow: var(--shadow); color: var(--text); font-size: 14px;
+    opacity: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.error { border-left-color: var(--danger); }
+  .toast.success { border-left-color: var(--green); }
+
+  @media (max-width: 720px) {
+    .topbar { padding: 16px 20px 4px; }
+    main { padding: 6px 20px 60px; }
+    footer { padding: 0 20px 28px; }
+    .brand .sub, .brand .sep { display: none; }
+    .btn.big { min-width: 0; width: 100%; }
+    .status-card { padding: 20px; }
+    .logo-wrap { width: 128px; height: 128px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.svg" alt="">
+      <span class="name">DSH DKN</span>
+      <span class="sep">/</span>
+      <span class="sub" id="brand-sub">DeepSeek Harness local</span>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="version-pill">v__VERSION__</span>
+      <button class="btn small ghost" id="switch-view" type="button">Instalador</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Lanzador -->
+    <section class="view" id="view-launcher">
+      <div class="hero">
+        <div class="logo-wrap"><img src="/logo.svg" alt="Logotipo de DSH DKN"></div>
+        <h1>DSH <span class="accent">DKN</span></h1>
+        <p class="tagline">Tu compilación local de DeepSeek Harness, en una ventana propia y sin pestañas de navegador.</p>
+        <div class="cta">
+          <button class="btn primary big" id="btn-launch" type="button">
+            <span class="spinner" aria-hidden="true"></span>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor"/></svg>
+            <span id="btn-launch-label">Iniciar DeepSeek Harness</span>
+          </button>
+          <div class="cta-row">
+            <button class="btn ghost" id="btn-stop" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+              Detener servidor
+            </button>
+            <button class="btn ghost" id="btn-open-browser" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.6"/><path d="M3.8 12h16.4M12 3.8c2.4 2.4 3.6 5.1 3.6 8.2s-1.2 5.8-3.6 8.2c-2.4-2.4-3.6-5.1-3.6-8.2S9.6 6.2 12 3.8Z" stroke="currentColor" stroke-width="1.4"/></svg>
+              Abrir en el navegador
+            </button>
+            <button class="btn ghost" id="btn-launch-install" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 18.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Instalar DeepSeek Harness
+            </button>
+          </div>
+          <p class="launch-status" id="launch-status">Listo para iniciar.</p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <span class="k">Compilación local</span>
+          <span class="v mono" id="card-root" title="">Detectando…</span>
+          <span class="meta" id="card-root-meta">—</span>
+        </div>
+        <div class="card">
+          <span class="k">Node.js</span>
+          <span class="v" id="card-node"><span class="dot"></span>Comprobando…</span>
+          <span class="meta" id="card-node-path">—</span>
+        </div>
+        <div class="card">
+          <span class="k">Aplicación de escritorio</span>
+          <span class="v" id="card-install"><span class="dot"></span>Comprobando…</span>
+          <span class="meta" id="card-install-meta">—</span>
+        </div>
+      </div>
+
+      <div class="card log-card" style="margin-top: 16px;">
+        <div class="log-head">
+          <span class="title">Registro del servidor</span>
+          <div class="tools">
+            <button class="btn small ghost" id="toggle-log" type="button">Ver</button>
+            <button class="btn small ghost" id="copy-log" type="button">Copiar</button>
+          </div>
+        </div>
+        <pre class="log" id="log-output" hidden>Sin actividad todavía.</pre>
+      </div>
+    </section>
+
+    <!-- Instalador -->
+    <section class="view" id="view-installer" hidden>
+      <div class="section-head">
+        <h1>Instalador</h1>
+        <p>DSH DKN se integra en tu lanzador de aplicaciones como cualquier otro programa: icono, nombre y una ventana propia para DeepSeek Harness.</p>
+      </div>
+
+      <div class="installer-stack">
+        <div class="card status-card">
+          <div class="status-main">
+            <span class="k">Estado en este equipo</span>
+            <span class="big-status" id="installer-status"><span class="dot"></span>Comprobando…</span>
+            <span class="status-sub" id="installer-sub">—</span>
+          </div>
+          <div class="actions">
+            <button class="btn primary" id="btn-install" type="button">
+              <span class="spinner" aria-hidden="true"></span>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 18.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="btn-install-label">Instalar DSH DKN</span>
+            </button>
+            <button class="btn ghost" id="btn-open-app" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M10 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              Abrir DSH DKN
+            </button>
+            <button class="btn danger" id="btn-uninstall" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 7V5.5h4V7m-6.5 0 .7 12h7.6l.7-12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Desinstalar
+            </button>
+          </div>
+        </div>
+
+        <div class="card" id="dsh-card">
+          <div class="card-head">
+            <span class="k">DeepSeek Harness local</span>
+            <span class="pill" id="dsh-state-pill">Comprobando…</span>
+          </div>
+          <div class="field-row">
+            <input type="text" id="dsh-root" spellcheck="false" autocomplete="off" placeholder="~/deepseek-harness" aria-label="Ruta de la compilación local de DeepSeek Harness">
+            <button class="btn ghost" id="btn-detect" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.2" stroke="currentColor" stroke-width="1.7"/><path d="m15.6 15.6 3.9 3.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              Detectar
+            </button>
+          </div>
+          <div class="chips" id="root-chips"></div>
+          <p class="hint" id="root-hint">Indica la carpeta donde compilaste DeepSeek Harness (la que contiene <span class="mono">apps/cli/src/bin.ts</span>).</p>
+
+          <div id="dsh-install-box">
+            <div class="actions" style="margin-top: 12px;">
+              <button class="btn primary" id="btn-install-dsh" type="button">
+                <span class="spinner" aria-hidden="true"></span>
+                <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 18.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span id="btn-install-dsh-label">Instalar DeepSeek Harness</span>
+              </button>
+              <button class="btn danger" id="btn-cancel-dsh" type="button" hidden>
+                Cancelar instalación
+              </button>
+            </div>
+            <p class="hint">Clona <span class="mono">github.com/deepseek-ai/deepseek-harness</span>, instala sus dependencias y lo compila. Si faltan dependencias del sistema se abrirá una terminal y se pedirá tu contraseña de <span class="mono">sudo</span>.</p>
+            <div class="install-progress" id="dsh-install-progress" hidden>
+              <span class="dot warn" id="dsh-install-dot"></span>
+              <span id="dsh-install-message">—</span>
+            </div>
+            <pre class="log" id="dsh-install-log" hidden>Sin actividad todavía.</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="k">Sistema y dependencias</span>
+            <span class="pill" id="distro-pill">Detectando…</span>
+          </div>
+          <div class="deps" id="dep-list"></div>
+          <div class="actions" style="margin-top: 14px;">
+            <button class="btn ghost small" id="btn-install-system" type="button" hidden>Instalar dependencias del sistema</button>
+            <button class="btn ghost small" id="btn-refresh-deps" type="button">Recomprobar</button>
+          </div>
+          <p class="hint" id="deps-hint">Los comandos con sudo se abren en una terminal y piden tu contraseña. DSH DKN actualiza el estado automáticamente al terminar.</p>
+        </div>
+
+        <div class="card log-card">
+          <div class="log-head">
+            <span class="title">Registro del servidor</span>
+            <div class="tools">
+              <button class="btn small ghost" id="toggle-log-installer" type="button">Ver</button>
+              <button class="btn small ghost" id="copy-log-installer" type="button">Copiar</button>
+            </div>
+          </div>
+          <pre class="log" id="log-output-installer" hidden>Sin actividad todavía.</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>DSH DKN <span class="mono" id="footer-version">v__VERSION__</span> · Rust + WebKitGTK · Interfaz local autenticada</span>
+    <span class="mono" id="footer-path"></span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+  const TOKEN = document.querySelector('meta[name="dkn-token"]').content;
+  const $ = (selector) => document.querySelector(selector);
+  const state = {
+    view: "__INITIAL_VIEW__" === "installer" ? "installer" : "launcher",
+    status: null,
+    pendingLaunch: false,
+    busy: false,
+    rootEdited: false,
+    logOpen: false,
+    failures: 0,
+    depCommands: {},
+    lastInstallPhase: null,
+  };
+
+  const els = {
+    views: { launcher: $("#view-launcher"), installer: $("#view-installer") },
+    switchView: $("#switch-view"),
+    versionPill: $("#version-pill"),
+    launchBtn: $("#btn-launch"),
+    launchLabel: $("#btn-launch-label"),
+    launchStatus: $("#launch-status"),
+    stopBtn: $("#btn-stop"),
+    openBrowser: $("#btn-open-browser"),
+    cardRoot: $("#card-root"),
+    cardRootMeta: $("#card-root-meta"),
+    cardNode: $("#card-node"),
+    cardNodePath: $("#card-node-path"),
+    cardInstall: $("#card-install"),
+    cardInstallMeta: $("#card-install-meta"),
+    log: $("#log-output"),
+    toggleLog: $("#toggle-log"),
+    copyLog: $("#copy-log"),
+    installerStatus: $("#installer-status"),
+    installerSub: $("#installer-sub"),
+    installBtn: $("#btn-install"),
+    installLabel: $("#btn-install-label"),
+    uninstallBtn: $("#btn-uninstall"),
+    openAppBtn: $("#btn-open-app"),
+    rootInput: $("#dsh-root"),
+    detectBtn: $("#btn-detect"),
+    rootChips: $("#root-chips"),
+    rootHint: $("#root-hint"),
+    dshStatePill: $("#dsh-state-pill"),
+    dshInstallBox: $("#dsh-install-box"),
+    installDshBtn: $("#btn-install-dsh"),
+    installDshLabel: $("#btn-install-dsh-label"),
+    cancelDshBtn: $("#btn-cancel-dsh"),
+    dshInstallProgress: $("#dsh-install-progress"),
+    dshInstallDot: $("#dsh-install-dot"),
+    dshInstallMessage: $("#dsh-install-message"),
+    dshInstallLog: $("#dsh-install-log"),
+    distroPill: $("#distro-pill"),
+    depList: $("#dep-list"),
+    installSystemBtn: $("#btn-install-system"),
+    refreshDepsBtn: $("#btn-refresh-deps"),
+    depsHint: $("#deps-hint"),
+    launchInstallBtn: $("#btn-launch-install"),
+    logInstaller: $("#log-output-installer"),
+    toggleLogInstaller: $("#toggle-log-installer"),
+    copyLogInstaller: $("#copy-log-installer"),
+    toast: $("#toast"),
+    brandSub: $("#brand-sub"),
+    footerPath: $("#footer-path"),
+  };
+
+  function toast(message, kind = "info", ms = 4200) {
+    els.toast.textContent = message;
+    els.toast.className = "toast show " + kind;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { els.toast.className = "toast"; }, ms);
+  }
+
+  async function api(path, options = {}) {
+    const init = { method: options.method || "GET", headers: { "X-DKN-Token": TOKEN } };
+    if (options.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(options.body);
+    }
+    const response = await fetch(path, init);
+    let data = {};
+    try { data = await response.json(); } catch (error) { data = {}; }
+    if (!response.ok) throw new Error(data.message || "Error " + response.status);
+    return data;
+  }
+
+  function setView(next) {
+    state.view = next === "installer" ? "installer" : "launcher";
+    els.views.launcher.hidden = state.view !== "launcher";
+    els.views.installer.hidden = state.view !== "installer";
+    els.switchView.textContent = state.view === "launcher" ? "Instalador" : "Inicio";
+  }
+
+  function setLog(text) {
+    const value = text && text.trim() ? text : "Sin actividad todavía.";
+    els.log.textContent = value;
+    els.logInstaller.textContent = value;
+    if (state.logOpen) {
+      els.log.scrollTop = els.log.scrollHeight;
+      els.logInstaller.scrollTop = els.logInstaller.scrollHeight;
+    }
+  }
+
+  function toggleLog() {
+    state.logOpen = !state.logOpen;
+    els.log.hidden = !state.logOpen;
+    els.logInstaller.hidden = !state.logOpen;
+    els.toggleLog.textContent = state.logOpen ? "Ocultar" : "Ver";
+    els.toggleLogInstaller.textContent = state.logOpen ? "Ocultar" : "Ver";
+    if (state.logOpen && state.status) setLog(state.status.launch.log);
+  }
+
+  async function copyLog() {
+    const text = els.log.textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Registro copiado.", "success");
+    } catch (error) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); toast("Registro copiado.", "success"); }
+      catch (fallback) { toast("No se pudo copiar el registro.", "error"); }
+      document.body.removeChild(area);
+    }
+  }
+
+  function installState() {
+    const s = state.status;
+    if (!s) return { label: "Comprobando…", sub: "—" };
+    if (s.installed && s.update_available) {
+      return {
+        label: "Actualización disponible",
+        sub: "Instalada v" + s.installed_version + " · disponible v" + s.bundled_version,
+      };
+    }
+    if (s.installed) {
+      return {
+        label: "Instalada · v" + s.installed_version,
+        sub: "Disponible en tu lanzador de aplicaciones como «DSH DKN».",
+      };
+    }
+    return {
+      label: "No instalada",
+      sub: "Instálala para añadir DSH DKN a tu lanzador de aplicaciones.",
+    };
+  }
+
+  function renderDependencies() {
+    const s = state.status;
+    if (!s) return;
+    const systemData = s.system || { dependencies: [] };
+    els.distroPill.textContent = systemData.distro || "Sistema desconocido";
+    els.distroPill.title = systemData.package_manager
+      ? "Gestor de paquetes: " + systemData.package_manager
+      : "No se detectó un gestor de paquetes compatible";
+    const deps = systemData.dependencies || [];
+    const signature = JSON.stringify(deps.map((dep) => [dep.id, dep.ok, dep.command]));
+    if (els.depList.dataset.signature !== signature) {
+      els.depList.dataset.signature = signature;
+      els.depList.textContent = "";
+      state.depCommands = {};
+      for (const dep of deps) {
+        const row = document.createElement("div");
+        row.className = "dep" + (dep.ok ? "" : " missing");
+        const main = document.createElement("div");
+        main.className = "dep-main";
+        const dot = document.createElement("span");
+        dot.className = "dot " + (dep.ok ? "ok" : "bad");
+        const info = document.createElement("div");
+        const name = document.createElement("div");
+        name.className = "dep-name";
+        name.textContent = dep.label;
+        const detail = document.createElement("div");
+        detail.className = "dep-detail";
+        detail.textContent = dep.detail || "";
+        info.append(name, detail);
+        main.append(dot, info);
+        row.append(main);
+        if (!dep.ok && dep.command) {
+          state.depCommands[dep.id] = dep.command;
+          const actions = document.createElement("div");
+          actions.className = "dep-actions";
+          const code = document.createElement("code");
+          code.className = "cmd";
+          code.textContent = dep.command;
+          const run = document.createElement("button");
+          run.type = "button";
+          run.className = "btn small ghost";
+          run.dataset.runDependency = dep.id;
+          run.textContent = "Ejecutar comando en la terminal";
+          const copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = "btn small ghost";
+          copy.dataset.copyDependency = dep.id;
+          copy.textContent = "Copiar";
+          actions.append(code, run, copy);
+          row.append(actions);
+        }
+        els.depList.append(row);
+      }
+    }
+    const systemMissing = deps.some(
+      (dep) => ["webkit", "git", "curl", "build"].includes(dep.id) && !dep.ok
+    );
+    els.installSystemBtn.hidden = !systemMissing;
+    els.installSystemBtn.disabled = state.busy || !systemData.system_command;
+    els.depsHint.className = systemData.family === "unknown" ? "hint bad" : "hint";
+    els.depsHint.textContent = systemData.family === "unknown"
+      ? "No se reconoció tu distribución. Instala manualmente las dependencias que falten con su comando."
+      : "Los comandos con sudo se abren en una terminal y piden tu contraseña. DSH DKN actualiza el estado automáticamente al terminar.";
+  }
+
+  function renderDshInstall() {
+    const s = state.status;
+    if (!s) return;
+    const install = s.dsh_install || { phase: "idle" };
+    const running = ["checking", "waiting-dependencies", "cloning", "installing", "building"].includes(install.phase);
+    els.dshStatePill.textContent = s.dsh_root_valid ? "Compilación lista" : (running ? "Instalando…" : "No encontrada");
+    els.dshInstallBox.hidden = s.dsh_root_valid && !running;
+    els.installDshBtn.disabled = state.busy || running;
+    els.installDshBtn.classList.toggle("busy", running);
+    els.cancelDshBtn.hidden = !running;
+    els.installDshLabel.textContent = running ? "Instalando…" : "Instalar DeepSeek Harness";
+    const showProgress = running || install.phase === "failed" || install.phase === "cancelled";
+    els.dshInstallProgress.hidden = !showProgress;
+    els.dshInstallLog.hidden = !showProgress;
+    if (showProgress) {
+      const bad = !!install.error;
+      els.dshInstallProgress.className = "install-progress " + (bad ? "bad" : (running ? "" : "ok"));
+      els.dshInstallDot.className = "dot " + (bad ? "bad" : (running ? "warn" : "ok"));
+      els.dshInstallMessage.textContent = bad ? install.error : (install.message || "—");
+      const log = install.log && install.log.trim() ? install.log : "Sin actividad todavía.";
+      els.dshInstallLog.textContent = log;
+      els.dshInstallLog.scrollTop = els.dshInstallLog.scrollHeight;
+    }
+    if (state.lastInstallPhase !== install.phase) {
+      if (state.lastInstallPhase !== null) {
+        if (install.phase === "ready") toast(install.message || "DeepSeek Harness está listo.", "success", 8000);
+        if (install.phase === "failed") toast(install.error || "No se pudo instalar DeepSeek Harness.", "error", 10000);
+        if (install.phase === "cancelled") toast("Instalación cancelada.", "info");
+      }
+      state.lastInstallPhase = install.phase;
+    }
+  }
+
+  function render() {
+    const s = state.status;
+    if (!s) return;
+    els.versionPill.textContent = "v" + s.bundled_version;
+    els.brandSub.textContent = siteLabel(s);
+    els.footerPath.textContent = s.paths.app_dir;
+
+    const launch = s.launch || {};
+    const starting = launch.phase === "starting";
+    const ready = launch.phase === "ready" && !!launch.url;
+
+    if (ready) {
+      els.launchLabel.textContent = state.pendingLaunch ? "Abriendo…" : "Abrir DeepSeek Harness";
+      els.launchStatus.className = "launch-status ok";
+      els.launchStatus.textContent = "Servidor activo en 127.0.0.1:" + (new URL(launch.url)).port + ". La ventana abrirá la interfaz.";
+    } else if (starting) {
+      els.launchLabel.textContent = "Iniciando…";
+      els.launchStatus.className = "launch-status";
+      els.launchStatus.textContent = "Arrancando la compilación local de DeepSeek Harness…";
+    } else if (launch.phase === "failed") {
+      els.launchLabel.textContent = "Reintentar";
+      els.launchStatus.className = "launch-status bad";
+      els.launchStatus.textContent = launch.error || "No se pudo iniciar DeepSeek Harness.";
+    } else if (launch.phase === "stopped") {
+      els.launchLabel.textContent = "Iniciar DeepSeek Harness";
+      els.launchStatus.className = "launch-status";
+      els.launchStatus.textContent = "El servidor se detuvo. Puedes iniciarlo de nuevo.";
+    } else {
+      els.launchLabel.textContent = "Iniciar DeepSeek Harness";
+      els.launchStatus.className = "launch-status" + (s.dsh_root_valid ? "" : " bad");
+      els.launchStatus.textContent = s.dsh_root_valid
+        ? "Listo para iniciar."
+        : "No se encontró DeepSeek Harness. Instálalo desde el instalador.";
+    }
+    els.launchBtn.disabled = starting || state.busy || !s.dsh_root_valid;
+    els.launchInstallBtn.hidden = s.dsh_root_valid || starting || ready;
+    els.launchBtn.classList.toggle("busy", starting || (state.busy && state.pendingLaunch));
+    els.stopBtn.hidden = !(starting || ready);
+
+    // Tarjeta: compilación local
+    if (s.dsh_root) {
+      els.cardRoot.textContent = s.dsh_root;
+      els.cardRoot.title = s.dsh_root;
+      els.cardRootMeta.textContent = s.dsh_root_valid ? "Compilación local válida" : "Ruta no válida";
+    } else {
+      els.cardRoot.textContent = "No se encontró ninguna compilación local";
+      els.cardRootMeta.textContent = "Indícala en el instalador";
+    }
+
+    // Tarjeta: Node
+    const node = s.node || {};
+    els.cardNode.textContent = "";
+    const nodeDot = document.createElement("span");
+    nodeDot.className = "dot " + (node.ok ? "ok" : "bad");
+    els.cardNode.appendChild(nodeDot);
+    els.cardNode.appendChild(document.createTextNode(node.version ? "Node.js " + node.version : "Node.js no encontrado"));
+    els.cardNodePath.textContent = node.ok ? (node.path || "") : (node.message || "");
+
+    // Tarjeta: instalación
+    const info = installState();
+    els.cardInstall.textContent = "";
+    const installDot = document.createElement("span");
+    installDot.className = "dot " + (s.installed ? (s.update_available ? "warn" : "ok") : "");
+    els.cardInstall.appendChild(installDot);
+    els.cardInstall.appendChild(document.createTextNode(info.label));
+    els.cardInstallMeta.textContent = info.sub;
+
+    // Instalador
+    els.installerStatus.textContent = "";
+    const stateDot = document.createElement("span");
+    stateDot.className = "dot " + (s.installed ? (s.update_available ? "warn" : "ok") : "bad");
+    els.installerStatus.appendChild(stateDot);
+    els.installerStatus.appendChild(document.createTextNode(info.label));
+    els.installerSub.textContent = info.sub;
+    els.installLabel.textContent = s.installed
+      ? (s.update_available ? "Actualizar a v" + s.bundled_version : "Reinstalar v" + s.bundled_version)
+      : "Instalar DSH DKN";
+    els.installBtn.title = s.dsh_root_valid ? "" : "Primero instala DeepSeek Harness";
+    els.uninstallBtn.disabled = state.busy || !s.installed;
+    els.openAppBtn.disabled = state.busy || !s.installed;
+
+    if (!state.rootEdited && document.activeElement !== els.rootInput) {
+      els.rootInput.value = s.dsh_root || "";
+    }
+
+    renderDependencies();
+    renderDshInstall();
+
+    // Chips de rutas
+    renderChips(s.dsh_roots || []);
+
+    // Validación de la ruta elegida
+    if (s.dsh_root_valid && !s.has_tsx) {
+      els.rootHint.className = "hint bad";
+      els.rootHint.textContent = "La compilación existe pero falta node_modules/tsx. Ejecuta pnpm install en esa carpeta.";
+    } else if (s.dsh_root_valid && !s.has_web_dist) {
+      els.rootHint.className = "hint";
+      els.rootHint.textContent = "Compilación válida, pero falta apps/web/dist. Ejecuta pnpm run build para generar la interfaz.";
+    } else if (s.dsh_root_valid) {
+      els.rootHint.className = "hint ok";
+      els.rootHint.textContent = "Compilación local válida y lista para ejecutarse.";
+    } else if (s.dsh_root) {
+      els.rootHint.className = "hint bad";
+      els.rootHint.textContent = "Esa carpeta no parece una compilación local de DeepSeek Harness. Puedes clonarla y compilarla con el botón de abajo.";
+    } else {
+      els.rootHint.className = "hint";
+      els.rootHint.textContent = "No se encontró DeepSeek Harness. Escribe una ruta o usa «Instalar DeepSeek Harness».";
+    }
+
+    setLog(launch.log);
+    updateBusyState();
+
+    if (state.pendingLaunch && ready) {
+      state.pendingLaunch = false;
+      window.location.href = launch.url;
+    }
+    if (state.pendingLaunch && launch.phase === "failed") {
+      state.pendingLaunch = false;
+      updateBusyState();
+    }
+  }
+
+  function siteLabel(s) {
+    if (s.launch && s.launch.phase === "starting") return "Arrancando DeepSeek Harness…";
+    if (s.launch && s.launch.phase === "ready") return "Conectado a la compilación local";
+    return s.installed ? "Listo · DeepSeek Harness local" : "DeepSeek Harness local";
+  }
+
+  function updateBusyState() {
+    const s = state.status;
+    if (!s) return;
+    const starting = s.launch && s.launch.phase === "starting";
+    els.installBtn.disabled = state.busy || !s.dsh_root_valid;
+    els.installBtn.classList.toggle("busy", state.busy);
+    els.detectBtn.disabled = state.busy;
+    els.uninstallBtn.disabled = state.busy || !s.installed;
+    els.openAppBtn.disabled = state.busy || !s.installed;
+    els.launchBtn.disabled = state.busy || starting || !s.dsh_root_valid;
+    els.stopBtn.disabled = state.busy;
+    els.launchBtn.classList.toggle("busy", starting || (state.busy && state.pendingLaunch));
+    const install = s.dsh_install || {};
+    const installing = ["checking", "waiting-dependencies", "cloning", "installing", "building"].includes(install.phase);
+    els.installDshBtn.disabled = state.busy || installing;
+    els.installDshBtn.classList.toggle("busy", installing);
+    els.cancelDshBtn.hidden = !installing;
+    els.installSystemBtn.disabled = state.busy || !(s.system && s.system.system_command);
+    els.refreshDepsBtn.disabled = state.busy;
+  }
+
+  function renderChips(roots) {
+    const current = roots.join("|");
+    if (els.rootChips.dataset.roots === current) return;
+    els.rootChips.dataset.roots = current;
+    els.rootChips.textContent = "";
+    for (const root of roots.slice(0, 5)) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = root;
+      chip.title = root;
+      chip.addEventListener("click", () => {
+        els.rootInput.value = root;
+        state.rootEdited = true;
+        validateRoot(root);
+      });
+      els.rootChips.appendChild(chip);
+    }
+  }
+
+  async function refresh(silent = true) {
+    try {
+      const data = await api("/api/status");
+      state.status = data;
+      state.failures = 0;
+      render();
+    } catch (error) {
+      state.failures += 1;
+      if (!silent || state.failures === 1) {
+        els.brandSub.textContent = "Sin conexión con DSH DKN";
+      }
+    }
+  }
+
+  async function startLaunch() {
+    const s = state.status;
+    if (s && s.launch.phase === "ready" && s.launch.url) {
+      window.location.href = s.launch.url;
+      return;
+    }
+    if (state.busy || state.pendingLaunch) return;
+    state.pendingLaunch = true;
+    els.launchStatus.className = "launch-status";
+    els.launchStatus.textContent = "Arrancando la compilación local de DeepSeek Harness…";
+    updateBusyState();
+    try {
+      const root = els.rootInput.value.trim();
+      await api("/api/launch", { method: "POST", body: { dsh_root: root || null } });
+      await refresh();
+    } catch (error) {
+      state.pendingLaunch = false;
+      updateBusyState();
+      toast(error.message, "error");
+      els.launchStatus.className = "launch-status bad";
+      els.launchStatus.textContent = error.message;
+    }
+  }
+
+  async function stopLaunch() {
+    try {
+      const result = await api("/api/stop", { method: "POST", body: {} });
+      if (result.status) { state.status = result.status; render(); }
+      toast(result.message || "Servidor detenido.", "info");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function install() {
+    const root = els.rootInput.value.trim();
+    if (!root) {
+      toast("Indica la carpeta de tu compilación local de DeepSeek Harness.", "error");
+      return;
+    }
+    state.busy = true;
+    updateBusyState();
+    try {
+      const result = await api("/api/install", { method: "POST", body: { dsh_root: root } });
+      state.status = result.status;
+      render();
+      toast(result.message, "success", 6000);
+    } catch (error) {
+      toast(error.message, "error", 8000);
+    } finally {
+      state.busy = false;
+      updateBusyState();
+    }
+  }
+
+  async function uninstall() {
+    if (!window.confirm("¿Desinstalar DSH DKN de este equipo? Se quitarán el lanzador, el icono y el ejecutable instalado. Tu configuración se conserva.")) {
+      return;
+    }
+    state.busy = true;
+    updateBusyState();
+    try {
+      const result = await api("/api/uninstall", { method: "POST", body: {} });
+      state.status = result.status;
+      render();
+      toast(result.message, "success", 6000);
+    } catch (error) {
+      toast(error.message, "error", 8000);
+    } finally {
+      state.busy = false;
+      updateBusyState();
+    }
+  }
+
+  async function detect() {
+    els.detectBtn.disabled = true;
+    try {
+      const result = await api("/api/detect", { method: "POST", body: {} });
+      if (result.status) { state.status = result.status; }
+      renderChips(result.roots || []);
+      if (result.roots && result.roots.length) {
+        els.rootInput.value = result.roots[0];
+        state.rootEdited = true;
+        await validateRoot(result.roots[0]);
+        toast(result.roots.length + " compilación(es) local(es) encontrada(s).", "success");
+      } else {
+        toast("No se encontró ninguna compilación local. Escribe la ruta manualmente.", "error", 6000);
+      }
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      els.detectBtn.disabled = false;
+    }
+  }
+
+  let validateTimer = 0;
+  async function validateRoot(root) {
+    const hint = els.rootHint;
+    hint.className = "hint";
+    hint.textContent = "Comprobando la ruta…";
+    try {
+      const result = await api("/api/validate", { method: "POST", body: { dsh_root: root } });
+      hint.className = "hint " + (result.valid ? "ok" : "bad");
+      hint.textContent = result.message;
+    } catch (error) {
+      hint.className = "hint bad";
+      hint.textContent = error.message;
+    }
+  }
+
+  async function openInBrowser() {
+    try {
+      const result = await api("/api/open-browser", { method: "POST", body: {} });
+      toast(result.message || "Abriendo en el navegador…", "success");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function openApp() {
+    try {
+      const result = await api("/api/open-app", { method: "POST", body: {} });
+      toast(result.message || "Abriendo DSH DKN…", "success");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function runDependency(id) {
+    try {
+      const result = await api("/api/run-dependency", { method: "POST", body: { id } });
+      toast(result.message || "Terminal abierta.", "success", 7000);
+    } catch (error) {
+      toast(error.message, "error", 10000);
+    }
+  }
+
+  async function copyDependencyCommand(id) {
+    const text = state.depCommands[id];
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Comando copiado.", "success");
+    } catch (error) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); toast("Comando copiado.", "success"); }
+      catch (fallback) { toast("No se pudo copiar el comando.", "error"); }
+      document.body.removeChild(area);
+    }
+  }
+
+  async function refreshDependencies() {
+    els.refreshDepsBtn.disabled = true;
+    try {
+      const result = await api("/api/refresh", { method: "POST", body: {} });
+      if (result.status) {
+        state.status = result.status;
+        render();
+      }
+      toast(result.message || "Estado actualizado.", "success");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      els.refreshDepsBtn.disabled = false;
+    }
+  }
+
+  async function installDsh() {
+    try {
+      const destination = els.rootInput.value.trim() || "~/deepseek-harness";
+      const result = await api("/api/install-dsh", { method: "POST", body: { destination } });
+      if (result.status) {
+        state.status = result.status;
+        render();
+      }
+      toast(result.message || "Preparando la instalación de DeepSeek Harness…", "info", 6000);
+    } catch (error) {
+      toast(error.message, "error", 10000);
+    }
+  }
+
+  async function cancelDshInstall() {
+    try {
+      const result = await api("/api/cancel-dsh-install", { method: "POST", body: {} });
+      if (result.status) {
+        state.status = result.status;
+        render();
+      }
+      toast(result.message || "Cancelando la instalación…", "info");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  // Eventos
+  els.switchView.addEventListener("click", () => setView(state.view === "launcher" ? "installer" : "launcher"));
+  els.launchBtn.addEventListener("click", startLaunch);
+  els.stopBtn.addEventListener("click", stopLaunch);
+  els.installBtn.addEventListener("click", install);
+  els.uninstallBtn.addEventListener("click", uninstall);
+  els.detectBtn.addEventListener("click", detect);
+  els.openBrowser.addEventListener("click", openInBrowser);
+  els.openAppBtn.addEventListener("click", openApp);
+  els.toggleLog.addEventListener("click", toggleLog);
+  els.toggleLogInstaller.addEventListener("click", toggleLog);
+  els.copyLog.addEventListener("click", copyLog);
+  els.copyLogInstaller.addEventListener("click", copyLog);
+  els.installDshBtn.addEventListener("click", installDsh);
+  els.cancelDshBtn.addEventListener("click", cancelDshInstall);
+  els.installSystemBtn.addEventListener("click", () => runDependency("system-all"));
+  els.refreshDepsBtn.addEventListener("click", refreshDependencies);
+  els.launchInstallBtn.addEventListener("click", () => {
+    setView("installer");
+    document.getElementById("dsh-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  els.depList.addEventListener("click", (event) => {
+    const run = event.target.closest("[data-run-dependency]");
+    if (run) {
+      runDependency(run.dataset.runDependency);
+      return;
+    }
+    const copy = event.target.closest("[data-copy-dependency]");
+    if (copy) {
+      copyDependencyCommand(copy.dataset.copyDependency);
+    }
+  });
+  els.rootInput.addEventListener("input", () => {
+    state.rootEdited = true;
+    clearTimeout(validateTimer);
+    validateTimer = setTimeout(() => {
+      const value = els.rootInput.value.trim();
+      if (value) validateRoot(value); else els.rootHint.className = "hint";
+    }, 450);
+  });
+  els.rootInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); install(); }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    api("/api/refresh", { method: "POST", body: {} })
+      .then((result) => {
+        if (result.status) {
+          state.status = result.status;
+          render();
+        }
+      })
+      .catch(() => refresh());
+  });
+
+  setView(state.view);
+  els.switchView.textContent = state.view === "launcher" ? "Instalador" : "Inicio";
+  refresh(false);
+  setInterval(() => {
+    if (!document.hidden) refresh();
+  }, 1600);
+})();
+</script>
+</body>
+</html>

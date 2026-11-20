@@ -1,0 +1,368 @@
+//! Servidor HTTP local que sirve la interfaz de DSH DKN y su API.
+//!
+//! Escucha sólo en 127.0.0.1, exige un token aleatorio por petición y valida la
+//! cabecera `Host` para evitar peticiones de otros orígenes (DNS rebinding).
+
+use crate::app::{sanitize_log, App, BUNDLED_VERSION, ICON_SVG, UI_HTML};
+use crate::system;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::sync::Arc;
+use std::thread;
+use tiny_http::{Header, Method, Request, Response, Server};
+
+pub fn start(app: Arc<App>) -> std::io::Result<u16> {
+    let server = Server::http(("127.0.0.1", 0)).map_err(std::io::Error::other)?;
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|addr| addr.port())
+        .unwrap_or(0);
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let _ = handle(&app, request);
+        }
+    });
+    Ok(port)
+}
+
+fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
+    let url = req.url().to_string();
+    let mut parts = url.splitn(2, '?');
+    let path = parts.next().unwrap_or("/").to_string();
+    let query = parts.next().unwrap_or("").to_string();
+
+    if !host_allowed(&req, app.ui_port()) {
+        return send_text(req, 403, "Origen no permitido.");
+    }
+    let is_get = *req.method() == Method::Get;
+    let is_post = *req.method() == Method::Post;
+    if is_get && path == "/logo.svg" {
+        return send_response(req, 200, "image/svg+xml", ICON_SVG.as_bytes().to_vec());
+    }
+
+    if !token_ok(&req, &query, &app.token) {
+        return send_text(req, 401, "Se requiere el token de esta sesión de DSH DKN.");
+    }
+
+    if is_get && (path == "/" || path == "/index.html") {
+        let requested = query_param(&query, "view")
+            .unwrap_or_else(|| app.mode.as_str().to_string());
+        let view = if requested == "installer" { "installer" } else { "launcher" };
+        let html = UI_HTML
+            .replace("__TOKEN__", &app.token)
+            .replace("__VERSION__", BUNDLED_VERSION)
+            .replace("__INITIAL_VIEW__", view);
+        return send_response(req, 200, "text/html; charset=utf-8", html.into_bytes());
+    }
+
+    if is_get && path == "/api/status" {
+        return send_json(req, 200, &sanitized_status(app));
+    }
+
+    if is_get && path == "/api/log" {
+        let lines = query_param(&query, "tail")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(80)
+            .min(400);
+        let log = sanitize_log(&app.log_tail(lines), &app.token);
+        return send_json(req, 200, &json!({ "log": log }));
+    }
+
+    if is_post && path == "/api/install" {
+        let body = read_json(&mut req);
+        let root = body
+            .get("dsh_root")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        return match app.install(root.as_deref()) {
+            Ok(message) => api_ok(req, app, message),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/uninstall" {
+        return match app.uninstall() {
+            Ok(message) => api_ok(req, app, message),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/launch" {
+        let body = read_json(&mut req);
+        let root = body
+            .get("dsh_root")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        return match app.start_launch(root) {
+            Ok(()) => api_ok(req, app, "DeepSeek Harness se está iniciando.".into()),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/refresh" {
+        app.invalidate_detection();
+        return api_ok(req, app, "Dependencias y rutas comprobadas de nuevo.".into());
+    }
+
+    if is_post && path == "/api/run-dependency" {
+        let body = read_json(&mut req);
+        let id = body
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let status = app.system_status(true);
+        let (command, label) = if id == "system-all" {
+            (status.system_command.clone(), "dependencias del sistema".to_string())
+        } else {
+            match status
+                .dependencies
+                .iter()
+                .find(|dependency| dependency.id == id)
+            {
+                Some(dependency) if dependency.ok => {
+                    return api_ok(
+                        req,
+                        app,
+                        format!("{} ya está disponible.", dependency.label),
+                    )
+                }
+                Some(dependency) => (
+                    dependency.command.clone(),
+                    dependency.label.clone(),
+                ),
+                None => return api_error(req, 400, "Dependencia desconocida.".into()),
+            }
+        };
+        let Some(command) = command else {
+            return api_error(
+                req,
+                400,
+                format!(
+                    "No hay un comando automático disponible para {label}. Revisa la sección de requisitos."
+                ),
+            );
+        };
+        return match system::open_terminal(&command) {
+            Ok(terminal) => api_ok(
+                req,
+                app,
+                format!(
+                    "Comando de {label} abierto en {terminal}. Cuando termine, pulsa «Recomprobar»."
+                ),
+            ),
+            Err(error) => api_error(
+                req,
+                400,
+                format!("{error}\n\nEjecuta el comando manualmente:\n{command}"),
+            ),
+        };
+    }
+
+    if is_post && path == "/api/install-dsh" {
+        let body = read_json(&mut req);
+        let destination = body
+            .get("destination")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        return match app.start_dsh_install(destination) {
+            Ok(()) => api_ok(req, app, "Preparando la instalación de DeepSeek Harness…".into()),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/cancel-dsh-install" {
+        app.cancel_dsh_install();
+        return api_ok(req, app, "Cancelando la instalación de DeepSeek Harness…".into());
+    }
+
+    if is_post && path == "/api/stop" {
+        app.stop_launch();
+        return api_ok(req, app, "Servidor de DeepSeek Harness detenido.".into());
+    }
+
+    if is_post && path == "/api/detect" {
+        let cfg = app.config();
+        let roots = app.refresh_roots(&cfg);
+        return send_json(
+            req,
+            200,
+            &json!({ "ok": true, "roots": roots, "status": app.status() }),
+        );
+    }
+
+    if is_post && path == "/api/validate" {
+        let body = read_json(&mut req);
+        let root = body.get("dsh_root").and_then(Value::as_str).unwrap_or("");
+        return match app.validate_root(root) {
+            Ok(()) => send_json(
+                req,
+                200,
+                &json!({ "ok": true, "valid": true, "message": "Compilación local válida." }),
+            ),
+            Err(error) => send_json(
+                req,
+                200,
+                &json!({ "ok": true, "valid": false, "message": error }),
+            ),
+        };
+    }
+
+    if is_post && path == "/api/open-browser" {
+        let body = read_json(&mut req);
+        let target = body
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| app.status().launch.url);
+        let Some(target) = target else {
+            return api_error(req, 400, "Todavía no hay una URL de DeepSeek Harness.".into());
+        };
+        if !(target.starts_with("http://127.0.0.1:") || target.starts_with("http://localhost:")) {
+            return api_error(req, 400, "Sólo se pueden abrir direcciones locales.".into());
+        }
+        return match app.open_in_browser(&target) {
+            Ok(()) => api_ok(req, app, "Abriendo en el navegador…".into()),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/open-app" {
+        return match app.open_installed_app() {
+            Ok(()) => api_ok(req, app, "Abriendo DSH DKN…".into()),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    send_text(req, 404, "No encontrado.")
+}
+
+fn host_allowed(req: &Request, port: u16) -> bool {
+    let Some(host) = header_value(req, "Host") else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
+fn token_ok(req: &Request, query: &str, token: &str) -> bool {
+    if let Some(value) = header_value(req, "X-DKN-Token") {
+        if value == token {
+            return true;
+        }
+    }
+    query_param(query, "t").as_deref() == Some(token)
+}
+
+fn header_value(req: &Request, name: &str) -> Option<String> {
+    req.headers().iter().find_map(|header| {
+        if header.field.as_str().as_str().eq_ignore_ascii_case(name) {
+            Some(header.value.as_str().to_string())
+        } else {
+            None
+        }
+    })
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        if name == key {
+            Some(percent_decode(value))
+        } else {
+            None
+        }
+    })
+}
+
+fn percent_decode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte as char);
+                    i += 3;
+                    continue;
+                }
+                out.push('%');
+                i += 1;
+            }
+            b'+' => {
+                out.push(' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte as char);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn read_json(req: &mut Request) -> Value {
+    let mut raw = String::new();
+    let _ = req
+        .as_reader()
+        .take(64 * 1024)
+        .read_to_string(&mut raw);
+    serde_json::from_str(&raw).unwrap_or(Value::Null)
+}
+
+fn sanitized_status(app: &App) -> crate::app::Status {
+    let mut status = app.status();
+    status.launch.log = sanitize_log(&status.launch.log, &app.token);
+    status
+}
+
+fn api_ok(req: Request, app: &App, message: String) -> std::io::Result<()> {
+    send_json(
+        req,
+        200,
+        &json!({ "ok": true, "message": message, "status": sanitized_status(app) }),
+    )
+}
+
+fn api_error(req: Request, code: u16, message: String) -> std::io::Result<()> {
+    send_json(req, code, &json!({ "ok": false, "message": message }))
+}
+
+fn make_header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes())
+        .expect("cabeceras estáticas válidas")
+}
+
+fn send_json(req: Request, code: u16, value: &impl serde::Serialize) -> std::io::Result<()> {
+    let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+    send_response(req, code, "application/json; charset=utf-8", body)
+}
+
+fn send_text(req: Request, code: u16, text: &str) -> std::io::Result<()> {
+    send_response(req, code, "text/plain; charset=utf-8", text.as_bytes().to_vec())
+}
+
+fn send_response(
+    req: Request,
+    code: u16,
+    content_type: &str,
+    body: Vec<u8>,
+) -> std::io::Result<()> {
+    let mut response = Response::from_data(body).with_status_code(code);
+    response.add_header(make_header("Content-Type", content_type));
+    response.add_header(make_header("Cache-Control", "no-store"));
+    response.add_header(make_header("X-Content-Type-Options", "nosniff"));
+    response.add_header(make_header("Referrer-Policy", "no-referrer"));
+    if content_type.starts_with("text/html") {
+        response.add_header(make_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
+             script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+        ));
+    }
+    req.respond(response)
+}
