@@ -160,6 +160,41 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
         };
     }
 
+    if is_post && path == "/api/set-dsh-home" {
+        let body = read_json(&mut req);
+        let path = body
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        return match app.set_dsh_home(&path) {
+            Ok(saved) => api_ok(
+                req,
+                app,
+                format!(
+                    "Carpeta de datos de DSH guardada en {}. Se aplicará al próximo inicio; si había un servidor abierto, se detuvo.",
+                    saved.display()
+                ),
+            ),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/open-dsh-home" {
+        let dsh_home = app.resolve_dsh_home();
+        if let Err(error) = app.ensure_dsh_home(&dsh_home) {
+            return api_error(req, 400, error);
+        }
+        return match app.open_path(&dsh_home) {
+            Ok(()) => api_ok(
+                req,
+                app,
+                format!("Abriendo {}…", dsh_home.display()),
+            ),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
     if is_post && path == "/api/install-dsh" {
         let body = read_json(&mut req);
         let destination = body

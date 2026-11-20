@@ -62,7 +62,7 @@ pub fn run() -> i32 {
 
     check(
         "version",
-        crate::app::BUNDLED_VERSION == "1.0.1",
+        crate::app::BUNDLED_VERSION == "1.0.2",
         format!("DSH DKN {}", crate::app::BUNDLED_VERSION),
     );
 
@@ -133,6 +133,44 @@ pub fn run() -> i32 {
     match http(port, "GET", "/api/status", Some(&token), None) {
         Ok((200, body)) => status_value = serde_json::from_str(&body).unwrap_or(Value::Null),
         _ => {}
+    }
+
+    let default_home = home.join(".dsh");
+    let reported_home = status_value["dsh_home"].as_str().unwrap_or_default();
+    check(
+        "dsh-home-por-defecto",
+        reported_home == default_home.to_string_lossy(),
+        format!("DSH_HOME: {reported_home}"),
+    );
+
+    let custom_home = root.join("datos-dsh");
+    let home_body = format!("{{\"path\":\"{}\"}}", custom_home.display());
+    match http(port, "POST", "/api/set-dsh-home", Some(&token), Some(&home_body)) {
+        Ok((200, _)) => {
+            let marker = custom_home.join("sesiones-de-prueba.txt");
+            let marker_ok = fs::write(&marker, "sesiones y espacios\n").is_ok();
+            let state = http(port, "GET", "/api/status", Some(&token), None)
+                .ok()
+                .and_then(|(_, body)| serde_json::from_str::<Value>(&body).ok())
+                .unwrap_or(Value::Null);
+            let saved = state["dsh_home"].as_str().unwrap_or_default();
+            check(
+                "dsh-home-configurable",
+                saved == custom_home.to_string_lossy() && custom_home.is_dir() && marker_ok && marker.exists(),
+                format!("DSH_HOME guardado: {saved}"),
+            );
+            check(
+                "dsh-home-no-borra-datos",
+                marker.exists(),
+                "el marcador de sesiones sigue en la carpeta de datos".into(),
+            );
+        }
+        Ok((code, body)) => check(
+            "dsh-home-configurable",
+            false,
+            format!("código {code}: {body}"),
+        ),
+        Err(error) => check("dsh-home-configurable", false, error),
     }
     let distro = status_value["system"]["distro"].as_str().unwrap_or_default();
     let dependencies = status_value["system"]["dependencies"]

@@ -343,6 +343,11 @@
           <span class="v" id="card-install"><span class="dot"></span>Comprobando…</span>
           <span class="meta" id="card-install-meta">—</span>
         </div>
+        <div class="card">
+          <span class="k">Sesiones y espacios</span>
+          <span class="v mono" id="card-data">—</span>
+          <span class="meta" id="card-data-meta">Se conservan entre inicios</span>
+        </div>
       </div>
 
       <div class="card log-card" style="margin-top: 16px;">
@@ -423,6 +428,20 @@
           </div>
         </div>
 
+        <div class="card" id="dsh-data-card">
+          <div class="card-head">
+            <span class="k">Sesiones y espacios de trabajo</span>
+            <span class="pill" id="dsh-home-pill">~/.dsh</span>
+          </div>
+          <p class="hint" id="dsh-home-hint">DSH guarda aquí sus sesiones, espacios de trabajo y credenciales. Se conservan al cerrar, actualizar o desinstalar DSH DKN; nunca se borran.</p>
+          <div class="field-row">
+            <input type="text" id="dsh-home" spellcheck="false" autocomplete="off" placeholder="~/.dsh" aria-label="Carpeta de datos de DeepSeek Harness (DSH_HOME)">
+            <button class="btn ghost" id="btn-save-dsh-home" type="button">Usar esta carpeta</button>
+            <button class="btn ghost" id="btn-open-dsh-home" type="button">Abrir carpeta</button>
+          </div>
+          <p class="hint" id="dsh-home-status">—</p>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <span class="k">Sistema y dependencias</span>
@@ -472,6 +491,7 @@
     failures: 0,
     depCommands: {},
     lastInstallPhase: null,
+    homeEdited: false,
   };
 
   const els = {
@@ -511,6 +531,13 @@
     dshInstallDot: $("#dsh-install-dot"),
     dshInstallMessage: $("#dsh-install-message"),
     dshInstallLog: $("#dsh-install-log"),
+    cardData: $("#card-data"),
+    cardDataMeta: $("#card-data-meta"),
+    dshHomePill: $("#dsh-home-pill"),
+    dshHomeInput: $("#dsh-home"),
+    dshHomeStatus: $("#dsh-home-status"),
+    saveDshHomeBtn: $("#btn-save-dsh-home"),
+    openDshHomeBtn: $("#btn-open-dsh-home"),
     distroPill: $("#distro-pill"),
     depList: $("#dep-list"),
     installSystemBtn: $("#btn-install-system"),
@@ -791,6 +818,26 @@
       els.rootInput.value = s.dsh_root || "";
     }
 
+    // Datos de DSH: sesiones, espacios de trabajo y puerto estable.
+    const dshHomeDisplay = s.dsh_home_display || "~/.dsh";
+    els.cardData.textContent = dshHomeDisplay;
+    els.cardData.title = s.dsh_home || dshHomeDisplay;
+    els.cardDataMeta.textContent = "Se conservan entre inicios" + (s.dsh_port ? " · puerto " + s.dsh_port : "");
+    els.dshHomePill.textContent = dshHomeDisplay;
+    if (!state.homeEdited && document.activeElement !== els.dshHomeInput) {
+      els.dshHomeInput.value = dshHomeDisplay;
+    }
+    if (!s.dsh_home_writable) {
+      els.dshHomeStatus.className = "hint bad";
+      els.dshHomeStatus.textContent = "La carpeta no se puede escribir. Elige otra para guardar sesiones y espacios.";
+    } else {
+      els.dshHomeStatus.className = "hint " + (s.dsh_home_exists ? "ok" : "");
+      els.dshHomeStatus.textContent = (s.dsh_home_exists
+        ? "Sesiones y espacios guardados aquí"
+        : "La carpeta se creará al iniciar DSH")
+        + (s.dsh_port ? " · puerto web estable " + s.dsh_port : " · el puerto se asignará al iniciar");
+    }
+
     renderDependencies();
     renderDshInstall();
 
@@ -853,6 +900,8 @@
     els.cancelDshBtn.hidden = !installing;
     els.installSystemBtn.disabled = state.busy || !(s.system && s.system.system_command);
     els.refreshDepsBtn.disabled = state.busy;
+    els.saveDshHomeBtn.disabled = state.busy;
+    els.openDshHomeBtn.disabled = state.busy;
   }
 
   function renderChips(roots) {
@@ -1086,6 +1135,34 @@
     }
   }
 
+  async function saveDshHome() {
+    const path = els.dshHomeInput.value.trim();
+    if (!path) {
+      toast("Indica una carpeta para los datos de DSH.", "error");
+      return;
+    }
+    try {
+      const result = await api("/api/set-dsh-home", { method: "POST", body: { path } });
+      state.homeEdited = false;
+      if (result.status) {
+        state.status = result.status;
+        render();
+      }
+      toast(result.message || "Carpeta de datos guardada.", "success", 7000);
+    } catch (error) {
+      toast(error.message, "error", 9000);
+    }
+  }
+
+  async function openDshHome() {
+    try {
+      const result = await api("/api/open-dsh-home", { method: "POST", body: {} });
+      toast(result.message || "Abriendo la carpeta de DSH…", "success");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
   // Eventos
   els.switchView.addEventListener("click", () => setView(state.view === "launcher" ? "installer" : "launcher"));
   els.launchBtn.addEventListener("click", startLaunch);
@@ -1101,6 +1178,8 @@
   els.copyLogInstaller.addEventListener("click", copyLog);
   els.installDshBtn.addEventListener("click", installDsh);
   els.cancelDshBtn.addEventListener("click", cancelDshInstall);
+  els.saveDshHomeBtn.addEventListener("click", saveDshHome);
+  els.openDshHomeBtn.addEventListener("click", openDshHome);
   els.installSystemBtn.addEventListener("click", () => runDependency("system-all"));
   els.refreshDepsBtn.addEventListener("click", refreshDependencies);
   els.launchInstallBtn.addEventListener("click", () => {
@@ -1128,6 +1207,12 @@
   });
   els.rootInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); install(); }
+  });
+  els.dshHomeInput.addEventListener("input", () => {
+    state.homeEdited = true;
+  });
+  els.dshHomeInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); saveDshHome(); }
   });
 
   document.addEventListener("visibilitychange", () => {

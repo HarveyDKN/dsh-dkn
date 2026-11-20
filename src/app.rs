@@ -116,6 +116,12 @@ pub struct Config {
     pub node_bin: Option<String>,
     #[serde(default)]
     pub pnpm_bin: Option<String>,
+    /// Ruta de datos de DSH (sesiones, espacios de trabajo y credenciales).
+    #[serde(default)]
+    pub dsh_home: Option<String>,
+    /// Puerto estable del servidor Web para conservar el origen del webview.
+    #[serde(default)]
+    pub dsh_port: Option<u16>,
 }
 
 impl Config {
@@ -229,6 +235,11 @@ pub struct Status {
     pub has_tsx: bool,
     pub has_web_dist: bool,
     pub node: NodeStatus,
+    pub dsh_home: String,
+    pub dsh_home_display: String,
+    pub dsh_home_exists: bool,
+    pub dsh_home_writable: bool,
+    pub dsh_port: Option<u16>,
     pub system: SystemStatus,
     pub dsh_install: dsh_install::InstallView,
     pub launch: LaunchStatus,
@@ -382,6 +393,10 @@ impl App {
 
     pub fn status(&self) -> Status {
         let cfg = self.config();
+        let dsh_home = self.resolve_dsh_home();
+        let dsh_home_exists = dsh_home.is_dir();
+        let dsh_home_writable = path_writable(&dsh_home);
+        let dsh_home_display = display_home(&dsh_home, &self.paths.home);
         let manifest = self.installed_manifest();
         let installed = self.is_installed();
         let roots = self.cached_roots(&cfg);
@@ -428,6 +443,11 @@ impl App {
             has_tsx,
             has_web_dist,
             node,
+            dsh_home: s(&dsh_home),
+            dsh_home_display,
+            dsh_home_exists,
+            dsh_home_writable,
+            dsh_port: cfg.dsh_port,
             system,
             dsh_install: dsh_install::view(self),
             launch: LaunchStatus {
@@ -810,13 +830,104 @@ impl App {
         result
     }
 
+    /// Ruta de datos de DSH, con la misma precedencia que DSH: configuración
+    /// explícita de DSH DKN, variable `DSH_HOME` y, por defecto, `~/.dsh`.
+    pub fn resolve_dsh_home(&self) -> PathBuf {
+        let cfg = self.config();
+        if let Some(raw) = cfg
+            .dsh_home
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return absolute_home_path(raw, &self.paths.home);
+        }
+        if let Some(raw) = std::env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
+            return absolute_home_path(&raw.to_string_lossy(), &self.paths.home);
+        }
+        self.paths.home.join(".dsh")
+    }
+
+    pub fn ensure_dsh_home(&self, path: &Path) -> Result<(), String> {
+        fs::create_dir_all(path).map_err(|error| {
+            format!(
+                "No se pudo crear la carpeta de datos de DSH {}: {error}",
+                path.display()
+            )
+        })?;
+        let probe = path.join(format!(".dsh-dkn-write-{}", std::process::id()));
+        File::create(&probe)
+            .map_err(|error| {
+                format!(
+                    "La carpeta de datos de DSH {} no se puede escribir: {error}",
+                    path.display()
+                )
+            })?;
+        let _ = fs::remove_file(&probe);
+        Ok(())
+    }
+
+    /// Cambia la carpeta de datos de DSH para los próximos arranques.
+    pub fn set_dsh_home(&self, raw: &str) -> Result<PathBuf, String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err("Indica una carpeta para los datos de DSH.".into());
+        }
+        let path = absolute_home_path(raw, &self.paths.home);
+        if path == Path::new("/") || path == self.paths.home {
+            return Err("Elige una carpeta dedicada, no tu home ni la raíz.".into());
+        }
+        self.ensure_dsh_home(&path)?;
+        let previous = self.resolve_dsh_home();
+        let changed = previous != path;
+        if let Ok(mut config) = self.config.lock() {
+            config.dsh_home = Some(s(&path));
+            let _ = config.save(&self.paths.config_file);
+        }
+        if changed {
+            self.stop_launch();
+        }
+        Ok(path)
+    }
+
+    fn choose_dsh_port(&self, cfg: &Config) -> Result<u16, String> {
+        if let Some(port) = cfg.dsh_port {
+            if port_available(port) {
+                return Ok(port);
+            }
+        }
+        let candidate = if cfg.dsh_port.is_none() && port_available(3080) {
+            3080
+        } else {
+            free_port()?
+        };
+        if let Ok(mut config) = self.config.lock() {
+            config.dsh_port = Some(candidate);
+            let _ = config.save(&self.paths.config_file);
+        }
+        Ok(candidate)
+    }
+
+    pub fn open_path(&self, path: &Path) -> Result<(), String> {
+        Command::new("xdg-open")
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("No se pudo abrir {}: {error}", path.display()))
+    }
+
     fn spawn_dsh(self: &Arc<Self>, cfg: &Config, root: &Path) -> Result<(), String> {
         let node = self.find_node(cfg);
         if !node.ok {
             return Err(node.message);
         }
         let node_path = node.path.clone().unwrap_or_default();
-        let port = free_port()?;
+        let dsh_home = self.resolve_dsh_home();
+        self.ensure_dsh_home(&dsh_home)?;
+        let port = self.choose_dsh_port(cfg)?;
         let uses_tsx = root.join("node_modules/tsx/package.json").is_file();
 
         let pnpm = if uses_tsx { None } else { self.pnpm_command(cfg) };
@@ -872,10 +983,8 @@ impl App {
             .env("NO_COLOR", "1")
             .env("FORCE_COLOR", "0")
             .env("CLICOLOR", "0")
-            .env("DSH_DKN_LAUNCHER", "1");
-        if let Some(env_path) = std::env::var_os("DSH_HOME") {
-            command.env("DSH_HOME", env_path);
-        }
+            .env("DSH_DKN_LAUNCHER", "1")
+            .env("DSH_HOME", &dsh_home);
 
         let display = format!(
             "{} {}",
@@ -895,6 +1004,8 @@ impl App {
         let log = Arc::new(Mutex::new(log));
         if let Ok(mut file) = log.lock() {
             let _ = writeln!(file, "$ {display}");
+            let _ = writeln!(file, "DSH_HOME={}", dsh_home.display());
+            let _ = writeln!(file, "DSH_PORT={port}");
             let _ = file.flush();
         }
 
@@ -993,6 +1104,46 @@ pub fn validate_dsh_root(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn absolute_home_path(raw: &str, home: &Path) -> PathBuf {
+    let expanded = if raw == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(raw)
+    };
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        home.join(expanded)
+    }
+}
+
+fn display_home(path: &Path, home: &Path) -> String {
+    if let Ok(rest) = path.strip_prefix(home) {
+        if rest.as_os_str().is_empty() {
+            return "~".into();
+        }
+        return format!("~/{}", rest.to_string_lossy());
+    }
+    path.to_string_lossy().to_string()
+}
+
+fn path_writable(path: &Path) -> bool {
+    let candidate = if path.exists() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    fs::metadata(candidate)
+        .map(|meta| meta.is_dir() && meta.permissions().mode() & 0o200 != 0)
+        .unwrap_or(false)
+}
+
+fn port_available(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
 fn tail_file(path: &Path, max_lines: usize) -> String {

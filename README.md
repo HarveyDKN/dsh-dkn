@@ -2,7 +2,7 @@
 
 Lanzador de escritorio e instalador para **DeepSeek Harness**, escrito en Rust y dibujado con WebKitGTK. En lugar de abrir una pestaña del navegador, DSH DKN abre DeepSeek Harness en una ventana propia —con su icono en el lanzador de aplicaciones de Fedora— y arranca el servidor local por ti.
 
-Desde la versión **1.0.1** también puede preparar DeepSeek Harness desde cero: clona `https://github.com/deepseek-ai/deepseek-harness`, instala sus dependencias y lo compila. Si falta algo en el sistema, DSH DKN identifica tu distribución, te muestra el comando correcto y lo abre en una terminal para que introduzcas tu contraseña de `sudo`.
+Desde la versión **1.0.1** también puede preparar DeepSeek Harness desde cero, y desde **1.0.2** conserva de forma explícita las sesiones, los espacios de trabajo y la carpeta de datos de DSH: clona `https://github.com/deepseek-ai/deepseek-harness`, instala sus dependencias y lo compila. Si falta algo en el sistema, DSH DKN identifica tu distribución, te muestra el comando correcto y lo abre en una terminal para que introduzcas tu contraseña de `sudo`.
 
 El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releases) (no se versiona en Git) y, en el equipo donde se compila, queda en `dist/`. Es a la vez **instalador y aplicación**:
 
@@ -16,11 +16,11 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 ## Uso rápido
 
-Descarga `DSH-DKN-1.0.1-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+Descarga `DSH-DKN-1.0.2-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
 
 ```bash
-chmod +x dist/DSH-DKN-1.0.1-x86_64.AppImage
-./dist/DSH-DKN-1.0.1-x86_64.AppImage
+chmod +x dist/DSH-DKN-1.0.2-x86_64.AppImage
+./dist/DSH-DKN-1.0.2-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
@@ -98,9 +98,24 @@ DSH DKN (sin `sudo`):
 ~/.local/state/dsh-dkn/logs/dsh-web.log     registro del servidor de DeepSeek Harness
 ~/.local/state/dsh-dkn/logs/dsh-install.log registro del clonado y la compilación
 ~/.cache/dsh-dkn/pnpm-store                almacén de pnpm para compilar DSH
+~/.dsh                                      datos de DSH por defecto (sesiones, espacios, credenciales)
 ```
 
 DeepSeek Harness se instala en la carpeta que elijas (por defecto `~/deepseek-harness`). Puedes cambiar la ruta en cualquier momento y pulsar **Detectar**.
+
+## Sesiones, espacios de trabajo y datos de DSH
+
+DSH DKN usa **el mismo `DSH_HOME` que DeepSeek Harness**, así que las sesiones, los espacios de trabajo y las credenciales anteriores aparecen al iniciar la app. Por defecto es `~/.dsh`, y DSH DKN lo pasa siempre de forma explícita al servidor (no depende de desde dónde se lance la app).
+
+Precedencia al resolver la carpeta:
+
+1. La carpeta guardada en `~/.config/dsh-dkn/config.json` (`dsh_home`), si la elegiste en la interfaz.
+2. La variable de entorno `DSH_HOME`.
+3. `~/.dsh`.
+
+En el instalador, la tarjeta **Sesiones y espacios de trabajo** muestra la carpeta, permite cambiarla y abrirla. Nunca se borra: cambiar de carpeta solo cambia dónde se guardan los datos nuevos; cerrar, actualizar o desinstalar DSH DKN no toca ese contenido.
+
+DSH DKN también guarda un **puerto estable** (`dsh_port`) para el servidor Web. La primera vez usa el 3080 si está libre o, si no, uno libre, y lo reutiliza en los siguientes inicios. Así el webview conserva su origen, su almacenamiento local y la última vista, mientras las sesiones y espacios siguen viviendo en `DSH_HOME`. Si ese puerto se ocupa, se elige otro y las sesiones permanecen intactas.
 
 ## Cómo funciona
 
@@ -146,8 +161,8 @@ El AppImage se genera en `dist/`; `dist/SHA256SUMS` permite comprobar la descarg
 cargo run --release -- --launcher        # lanzador sin instalar
 cargo run --release -- --installer       # instalador sin instalar
 cargo run --release -- --serve-only      # sirve la UI y no abre ventana
-cargo run --release -- --selftest        # hasta 18 comprobaciones en un directorio temporal
-./dist/DSH-DKN-1.0.1-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+cargo run --release -- --selftest        # hasta 21 comprobaciones en un directorio temporal
+./dist/DSH-DKN-1.0.2-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
 ```
 
 ## Estructura
@@ -179,6 +194,8 @@ Aplicación_DSH_DKN/
 - **No se abre ninguna terminal**: instala un emulador compatible (`ptyxis`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty`, `kitty`, `foot`, `wezterm`, `xterm`…) o copia el comando con el botón **Copiar**.
 - **La instalación de DSH falla**: revisa el registro de la propia ventana o `~/.local/state/dsh-dkn/logs/dsh-install.log`; los errores de red, permisos o compilación aparecen ahí.
 - **Node instalado pero no aparece**: pulsa **Recomprobar**; DSH DKN vuelve a buscar en `~/.nvm`, `~/.volta` y `fnm`.
+- **No veo mis sesiones o espacios anteriores**: comprueba en **Sesiones y espacios de trabajo** que la carpeta es la misma que usaba tu DSH (por defecto `~/.dsh`). Cámbiala, pulsa **Usar esta carpeta** y vuelve a iniciar DSH.
+- **El puerto cambia entre inicios**: solo ocurre si el puerto guardado está ocupado; DSH elige otro libre y lo guarda. Las sesiones y espacios no se pierden.
 - **No arranca el servidor**: revisa `~/.local/state/dsh-dkn/logs/dsh-web.log` o el botón **Ver** del registro.
 - **El AppImage no se abre**: instala `fuse` y `fuse-libs`, o ejecútalo con `--appimage-extract-and-run`.
 - **No aparece el icono en el menú**: cierra y vuelve a abrir el menú de actividades; el instalador ejecuta `update-desktop-database` y `gtk-update-icon-cache` cuando están disponibles.
