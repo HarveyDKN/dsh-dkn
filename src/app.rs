@@ -849,12 +849,21 @@ impl App {
     }
 
     pub fn ensure_dsh_home(&self, path: &Path) -> Result<(), String> {
+        let existed = path.exists();
         fs::create_dir_all(path).map_err(|error| {
             format!(
                 "No se pudo crear la carpeta de datos de DSH {}: {error}",
                 path.display()
             )
         })?;
+        // DSH guarda credenciales y sesiones aquí; el directorio debe ser privado.
+        let needs_private_mode = !existed
+            || fs::metadata(path)
+                .map(|meta| meta.permissions().mode() & 0o077 != 0)
+                .unwrap_or(false);
+        if needs_private_mode {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
         let probe = path.join(format!(".dsh-dkn-write-{}", std::process::id()));
         File::create(&probe)
             .map_err(|error| {

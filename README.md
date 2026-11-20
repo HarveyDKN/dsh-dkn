@@ -16,11 +16,11 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 ## Uso rápido
 
-Descarga `DSH-DKN-1.0.2-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+Descarga `DSH-DKN-1.0.3-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
 
 ```bash
-chmod +x dist/DSH-DKN-1.0.2-x86_64.AppImage
-./dist/DSH-DKN-1.0.2-x86_64.AppImage
+chmod +x dist/DSH-DKN-1.0.3-x86_64.AppImage
+./dist/DSH-DKN-1.0.3-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
@@ -113,7 +113,7 @@ Precedencia al resolver la carpeta:
 2. La variable de entorno `DSH_HOME`.
 3. `~/.dsh`.
 
-En el instalador, la tarjeta **Sesiones y espacios de trabajo** muestra la carpeta, permite cambiarla y abrirla. Nunca se borra: cambiar de carpeta solo cambia dónde se guardan los datos nuevos; cerrar, actualizar o desinstalar DSH DKN no toca ese contenido.
+En el instalador, la tarjeta **Sesiones y espacios de trabajo** muestra la carpeta, permite cambiarla y abrirla. DSH DKN crea la carpeta con permisos privados (`0700`), como corresponde a un directorio con credenciales y sesiones. Nunca se borra: cambiar de carpeta solo cambia dónde se guardan los datos nuevos; cerrar, actualizar o desinstalar DSH DKN no toca ese contenido.
 
 DSH DKN también guarda un **puerto estable** (`dsh_port`) para el servidor Web. La primera vez usa el 3080 si está libre o, si no, uno libre, y lo reutiliza en los siguientes inicios. Así el webview conserva su origen, su almacenamiento local y la última vista, mientras las sesiones y espacios siguen viviendo en `DSH_HOME`. Si ese puerto se ocupa, se elige otro y las sesiones permanecen intactas.
 
@@ -161,8 +161,8 @@ El AppImage se genera en `dist/`; `dist/SHA256SUMS` permite comprobar la descarg
 cargo run --release -- --launcher        # lanzador sin instalar
 cargo run --release -- --installer       # instalador sin instalar
 cargo run --release -- --serve-only      # sirve la UI y no abre ventana
-cargo run --release -- --selftest        # hasta 21 comprobaciones en un directorio temporal
-./dist/DSH-DKN-1.0.2-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+cargo run --release -- --selftest        # hasta 22 comprobaciones en un directorio temporal
+./dist/DSH-DKN-1.0.3-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
 ```
 
 ## Estructura

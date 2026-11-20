@@ -62,7 +62,7 @@ pub fn run() -> i32 {
 
     check(
         "version",
-        crate::app::BUNDLED_VERSION == "1.0.2",
+        crate::app::BUNDLED_VERSION == "1.0.3",
         format!("DSH DKN {}", crate::app::BUNDLED_VERSION),
     );
 
@@ -163,6 +163,14 @@ pub fn run() -> i32 {
                 "dsh-home-no-borra-datos",
                 marker.exists(),
                 "el marcador de sesiones sigue en la carpeta de datos".into(),
+            );
+            let private = fs::metadata(&custom_home)
+                .map(|meta| meta.permissions().mode() & 0o077 == 0)
+                .unwrap_or(false);
+            check(
+                "dsh-home-privado",
+                private,
+                "la carpeta de datos se crea con permisos 0700".into(),
             );
         }
         Ok((code, body)) => check(
