@@ -23,7 +23,9 @@ pub fn run() -> i32 {
     let fake_bin = root.join("bin");
     let destination = root.join("cloned-dsh");
     let terminal_log = root.join("terminal.log");
-    let original_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let original_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let original_path = std::env::var_os("PATH").unwrap_or_default();
 
     for dir in [&data, &config, &state, &cache, &home, &project, &fake_bin] {
@@ -32,7 +34,8 @@ pub fn run() -> i32 {
             return 1;
         }
     }
-    if let Err(error) = prepare_fake_tools(&home, &fake_bin, original_home.as_path(), &terminal_log) {
+    if let Err(error) = prepare_fake_tools(&home, &fake_bin, original_home.as_path(), &terminal_log)
+    {
         eprintln!("No se pudo preparar el entorno simulado: {error}");
         return 1;
     }
@@ -62,7 +65,7 @@ pub fn run() -> i32 {
 
     check(
         "version",
-        crate::app::BUNDLED_VERSION == "1.0.3",
+        crate::app::BUNDLED_VERSION == "1.0.4",
         format!("DSH DKN {}", crate::app::BUNDLED_VERSION),
     );
 
@@ -71,7 +74,10 @@ pub fn run() -> i32 {
         ("package.json", "{\"name\":\"fake-dsh\"}"),
         ("apps/cli/src/bin.ts", "// entrada simulada\n"),
         ("node_modules/tsx/package.json", "{\"name\":\"tsx\"}"),
-        ("apps/web/dist/index.html", "<!doctype html><title>fake</title>"),
+        (
+            "apps/web/dist/index.html",
+            "<!doctype html><title>fake</title>",
+        ),
     ];
     let mut fixtures_ok = true;
     for (relative, contents) in fixtures {
@@ -99,6 +105,17 @@ pub fn run() -> i32 {
     };
     app.set_ui_port(port);
     let token = app.token.clone();
+
+    let ui_origin = format!("http://127.0.0.1:{port}/");
+    let allowed = app.allows_local_page(&ui_origin)
+        && app.allows_local_page(&format!("http://localhost:{port}/"))
+        && !app.allows_local_page("http://127.0.0.1:1/")
+        && !app.allows_local_page("https://example.com/");
+    check(
+        "permisos-webview",
+        allowed,
+        format!("solo el puerto de la app {port}; otros orígenes se rechazan"),
+    );
 
     // Página y token.
     match http(port, "GET", "/", None, None) {
@@ -145,7 +162,13 @@ pub fn run() -> i32 {
 
     let custom_home = root.join("datos-dsh");
     let home_body = format!("{{\"path\":\"{}\"}}", custom_home.display());
-    match http(port, "POST", "/api/set-dsh-home", Some(&token), Some(&home_body)) {
+    match http(
+        port,
+        "POST",
+        "/api/set-dsh-home",
+        Some(&token),
+        Some(&home_body),
+    ) {
         Ok((200, _)) => {
             let marker = custom_home.join("sesiones-de-prueba.txt");
             let marker_ok = fs::write(&marker, "sesiones y espacios\n").is_ok();
@@ -156,7 +179,10 @@ pub fn run() -> i32 {
             let saved = state["dsh_home"].as_str().unwrap_or_default();
             check(
                 "dsh-home-configurable",
-                saved == custom_home.to_string_lossy() && custom_home.is_dir() && marker_ok && marker.exists(),
+                saved == custom_home.to_string_lossy()
+                    && custom_home.is_dir()
+                    && marker_ok
+                    && marker.exists(),
                 format!("DSH_HOME guardado: {saved}"),
             );
             check(
@@ -180,7 +206,9 @@ pub fn run() -> i32 {
         ),
         Err(error) => check("dsh-home-configurable", false, error),
     }
-    let distro = status_value["system"]["distro"].as_str().unwrap_or_default();
+    let distro = status_value["system"]["distro"]
+        .as_str()
+        .unwrap_or_default();
     let dependencies = status_value["system"]["dependencies"]
         .as_array()
         .cloned()
@@ -203,7 +231,13 @@ pub fn run() -> i32 {
 
     // Terminal simulada: el comando combinado debe abrirse con su script.
     let run_body = "{\"id\":\"system-all\"}";
-    match http(port, "POST", "/api/run-dependency", Some(&token), Some(run_body)) {
+    match http(
+        port,
+        "POST",
+        "/api/run-dependency",
+        Some(&token),
+        Some(run_body),
+    ) {
         Ok((200, _)) => {
             std::thread::sleep(Duration::from_millis(500));
             let terminal_called = fs::read_to_string(&terminal_log)
@@ -288,7 +322,13 @@ pub fn run() -> i32 {
     }
 
     let install_body = format!("{{\"dsh_root\":\"{}\"}}", project.display());
-    match http(port, "POST", "/api/install", Some(&token), Some(&install_body)) {
+    match http(
+        port,
+        "POST",
+        "/api/install",
+        Some(&token),
+        Some(&install_body),
+    ) {
         Ok((200, _)) => check("instalar", true, "instalación completada".into()),
         Ok((code, body)) => check("instalar", false, format!("código {code}: {body}")),
         Err(error) => check("instalar", false, error),
@@ -467,9 +507,8 @@ fn http(
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
         .map_err(|error| format!("timeout: {error}"))?;
-    let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
-    );
+    let mut request =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
     if let Some(token) = token {
         request.push_str(&format!("X-DKN-Token: {token}\r\n"));
     }

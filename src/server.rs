@@ -46,9 +46,13 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
     }
 
     if is_get && (path == "/" || path == "/index.html") {
-        let requested = query_param(&query, "view")
-            .unwrap_or_else(|| app.mode.as_str().to_string());
-        let view = if requested == "installer" { "installer" } else { "launcher" };
+        let requested =
+            query_param(&query, "view").unwrap_or_else(|| app.mode.as_str().to_string());
+        let view = if requested == "installer" {
+            "installer"
+        } else {
+            "launcher"
+        };
         let html = UI_HTML
             .replace("__TOKEN__", &app.token)
             .replace("__VERSION__", BUNDLED_VERSION)
@@ -102,7 +106,11 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
 
     if is_post && path == "/api/refresh" {
         app.invalidate_detection();
-        return api_ok(req, app, "Dependencias y rutas comprobadas de nuevo.".into());
+        return api_ok(
+            req,
+            app,
+            "Dependencias y rutas comprobadas de nuevo.".into(),
+        );
     }
 
     if is_post && path == "/api/run-dependency" {
@@ -114,7 +122,10 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             .to_string();
         let status = app.system_status(true);
         let (command, label) = if id == "system-all" {
-            (status.system_command.clone(), "dependencias del sistema".to_string())
+            (
+                status.system_command.clone(),
+                "dependencias del sistema".to_string(),
+            )
         } else {
             match status
                 .dependencies
@@ -128,10 +139,7 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
                         format!("{} ya está disponible.", dependency.label),
                     )
                 }
-                Some(dependency) => (
-                    dependency.command.clone(),
-                    dependency.label.clone(),
-                ),
+                Some(dependency) => (dependency.command.clone(), dependency.label.clone()),
                 None => return api_error(req, 400, "Dependencia desconocida.".into()),
             }
         };
@@ -186,11 +194,7 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             return api_error(req, 400, error);
         }
         return match app.open_path(&dsh_home) {
-            Ok(()) => api_ok(
-                req,
-                app,
-                format!("Abriendo {}…", dsh_home.display()),
-            ),
+            Ok(()) => api_ok(req, app, format!("Abriendo {}…", dsh_home.display())),
             Err(error) => api_error(req, 400, error),
         };
     }
@@ -202,14 +206,22 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             .and_then(Value::as_str)
             .map(str::to_string);
         return match app.start_dsh_install(destination) {
-            Ok(()) => api_ok(req, app, "Preparando la instalación de DeepSeek Harness…".into()),
+            Ok(()) => api_ok(
+                req,
+                app,
+                "Preparando la instalación de DeepSeek Harness…".into(),
+            ),
             Err(error) => api_error(req, 400, error),
         };
     }
 
     if is_post && path == "/api/cancel-dsh-install" {
         app.cancel_dsh_install();
-        return api_ok(req, app, "Cancelando la instalación de DeepSeek Harness…".into());
+        return api_ok(
+            req,
+            app,
+            "Cancelando la instalación de DeepSeek Harness…".into(),
+        );
     }
 
     if is_post && path == "/api/stop" {
@@ -252,7 +264,11 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             .map(str::to_string)
             .or_else(|| app.status().launch.url);
         let Some(target) = target else {
-            return api_error(req, 400, "Todavía no hay una URL de DeepSeek Harness.".into());
+            return api_error(
+                req,
+                400,
+                "Todavía no hay una URL de DeepSeek Harness.".into(),
+            );
         };
         if !(target.starts_with("http://127.0.0.1:") || target.starts_with("http://localhost:")) {
             return api_error(req, 400, "Sólo se pueden abrir direcciones locales.".into());
@@ -342,10 +358,7 @@ fn percent_decode(value: &str) -> String {
 
 fn read_json(req: &mut Request) -> Value {
     let mut raw = String::new();
-    let _ = req
-        .as_reader()
-        .take(64 * 1024)
-        .read_to_string(&mut raw);
+    let _ = req.as_reader().take(64 * 1024).read_to_string(&mut raw);
     serde_json::from_str(&raw).unwrap_or(Value::Null)
 }
 
@@ -368,8 +381,7 @@ fn api_error(req: Request, code: u16, message: String) -> std::io::Result<()> {
 }
 
 fn make_header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name.as_bytes(), value.as_bytes())
-        .expect("cabeceras estáticas válidas")
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("cabeceras estáticas válidas")
 }
 
 fn send_json(req: Request, code: u16, value: &impl serde::Serialize) -> std::io::Result<()> {
@@ -378,7 +390,12 @@ fn send_json(req: Request, code: u16, value: &impl serde::Serialize) -> std::io:
 }
 
 fn send_text(req: Request, code: u16, text: &str) -> std::io::Result<()> {
-    send_response(req, code, "text/plain; charset=utf-8", text.as_bytes().to_vec())
+    send_response(
+        req,
+        code,
+        "text/plain; charset=utf-8",
+        text.as_bytes().to_vec(),
+    )
 }
 
 fn send_response(

@@ -2,26 +2,23 @@
 
 Incidencias detectadas en **DSH DKN**.
 
-> **Nota de revisión (15/12/2026):** la app actual es **Rust + GTK3 + WebKitGTK 4.1**, versión 1.0.3,
-> no Electron. El reporte de abajo corresponde a una versión anterior con Electron; se conserva
-> como histórico y el fallo queda **pendiente de reproducir en WebKitGTK**.
+> **Nota de revisión (16/12/2026):** la app actual es **Rust + GTK3 + WebKitGTK 4.1**, versión 1.0.4.
+> El reporte de abajo corresponde a una versión anterior con Electron; se conserva como histórico.
 
-## Hallazgos de la revisión (15/12/2026)
+## Estado tras 1.0.4
 
-1. **Documento desactualizado.** Decía Electron; la app actual es WebKitGTK. Corregido en esta nota.
-2. **Restos de Electron** en `~/.local/share/dsh-dkn` (`hsts-storage.sqlite`, `deviceidhashsalts`,
-   `localstorage`, `mediakeys`). Limpiar si ya no se usa la versión Electron.
-3. **Compatibilidad WebKitGTK sin matriz de pruebas.** Falta probar subida de archivos, portapapeles,
-   notificaciones, arrastrar y soltar, descargas, voz y atajos.
-4. **Servidor DSH huérfano si la app muere de golpe.** El cierre normal lo mata, pero no hay
-   `PR_SET_PDEATHSIG` ni supervisor.
-5. **Permisos del webview demasiado amplios.** Se concede a cualquier `127.0.0.1`/`localhost`, no
-   solo a los puertos de DSH DKN y DSH.
-6. **Repo anidado sin integración formal.** `Aplicación_DSH_DKN` es un repo git dentro del workspace;
-   falta decidir si será submódulo, proyecto independiente registrado o parte del workspace.
+| # | Hallazgo | Estado |
+|---|---|---|
+| 1 | Texto invertido tras desbloquear (Electron) | **Cerrado como histórico**: no se reproduce en WebKitGTK. 1.0.4 añade una guardia de foco que reafirma el campo activo al recuperar la ventana |
+| 2 | «Restos de Electron» | **Falso positivo**: `hsts-storage.sqlite`, `deviceidhashsalts`, `mediakeys`, `localstorage` y `storage` son datos de WebKitGTK. No se borran; se retiró la limpieza que se había planteado |
+| 3 | Compatibilidad WebKitGTK | **Matriz documentada**: [`docs/COMPATIBILIDAD-WEBKITGTK.md`](docs/COMPATIBILIDAD-WEBKITGTK.md). APIs verificadas; pruebas interactivas de dispositivo pendientes |
+| 4 | Servidor DSH huérfano | **Corregido**: el hijo directo recibe `SIGTERM` con `PR_SET_PDEATHSIG` si la app muere |
+| 5 | Permisos del webview | **Corregido**: solo los puertos de DSH DKN y del servidor DSH; probado en selftest |
+| 6 | Repo anidado | **Corregido**: submódulo del workspace |
+
 Documento pensado para el agente que mantiene la aplicación.
 
-Entorno de referencia donde se detectó:
+Entorno de referencia donde se detectó el reporte original:
 
 | Dato | Valor |
 |---|---|
@@ -34,7 +31,10 @@ Entorno de referencia donde se detectó:
 
 ---
 
-## [ABIERTO] 1. El texto se escribe al revés tras desbloquear la sesión
+## [CERRADO — histórico] 1. El texto se escribe al revés tras desbloquear la sesión
+
+> El fallo original era de Electron. En WebKitGTK no se ha reproducido; 1.0.4 incorpora una
+> guardia de foco defensiva. Queda recomendada una prueba manual de bloquear/desbloquear.
 
 ### Síntoma
 

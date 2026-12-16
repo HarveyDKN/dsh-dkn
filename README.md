@@ -14,13 +14,23 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 > Arriba: el lanzador instalado. La ballenita de DeepSeek en rojo y negro también está disponible como SVG vectorial en [`assets/dsh-dkn.svg`](assets/dsh-dkn.svg).
 
+## Novedades 1.0.4
+
+- Permisos de WebKitGTK limitados a los puertos de DSH DKN y del servidor DSH.
+- El servidor DSH recibe `SIGTERM` si la app muere de golpe (`PR_SET_PDEATHSIG`).
+- Medios y `getUserMedia` habilitados para voz/audio.
+- Guardia de foco al recuperar la ventana (histórico del bug de Electron en el texto).
+- Se documenta la compatibilidad de WebKitGTK en [`docs/COMPATIBILIDAD-WEBKITGTK.md`](docs/COMPATIBILIDAD-WEBKITGTK.md).
+- No se tocan los datos de WebKitGTK (`localstorage`, `storage`, `hsts-storage.sqlite`, etc.):
+  se retiró la idea de «limpiar restos de Electron» porque era un falso positivo.
+
 ## Uso rápido
 
-Descarga `DSH-DKN-1.0.3-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+Descarga `DSH-DKN-1.0.4-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
 
 ```bash
-chmod +x dist/DSH-DKN-1.0.3-x86_64.AppImage
-./dist/DSH-DKN-1.0.3-x86_64.AppImage
+chmod +x dist/DSH-DKN-1.0.4-x86_64.AppImage
+./dist/DSH-DKN-1.0.4-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
@@ -162,7 +172,7 @@ cargo run --release -- --launcher        # lanzador sin instalar
 cargo run --release -- --installer       # instalador sin instalar
 cargo run --release -- --serve-only      # sirve la UI y no abre ventana
 cargo run --release -- --selftest        # hasta 22 comprobaciones en un directorio temporal
-./dist/DSH-DKN-1.0.3-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+./dist/DSH-DKN-1.0.4-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
 ```
 
 ## Estructura
@@ -190,6 +200,7 @@ Aplicación_DSH_DKN/
 
 ## Solución de problemas
 
+- **Compatibilidad con WebKitGTK**: consulta [`docs/COMPATIBILIDAD-WEBKITGTK.md`](docs/COMPATIBILIDAD-WEBKITGTK.md).
 - **Faltan dependencias**: usa los botones de la sección **Sistema y dependencias**; los comandos con `sudo` se ejecutan en una terminal. Después pulsa **Recomprobar**.
 - **No se abre ninguna terminal**: instala un emulador compatible (`ptyxis`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty`, `kitty`, `foot`, `wezterm`, `xterm`…) o copia el comando con el botón **Copiar**.
 - **La instalación de DSH falla**: revisa el registro de la propia ventana o `~/.local/state/dsh-dkn/logs/dsh-install.log`; los errores de red, permisos o compilación aparecen ahí.

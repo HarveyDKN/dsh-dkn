@@ -362,11 +362,7 @@ pub fn build(distro: &Distro, node: &NodeStatus, home: &Path) -> SystemStatus {
             label: "Node.js 24.9 o superior".into(),
             ok: node.ok,
             detail: node_detail,
-            command: if node.ok {
-                None
-            } else {
-                distro.node_command()
-            },
+            command: if node.ok { None } else { distro.node_command() },
             sudo: false,
         },
         Dependency {

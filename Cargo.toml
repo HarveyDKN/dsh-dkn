@@ -1,6 +1,6 @@
 [package]
 name = "dsh-dkn"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 rust-version = "1.75"
 description = "DSH DKN: lanzador de escritorio e instalador de DeepSeek Harness"

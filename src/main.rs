@@ -10,7 +10,9 @@ use app::{App, Mode, APP_NAME, APP_SLUG, BUNDLED_VERSION, ICON_PNG};
 use gtk::prelude::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use webkit2gtk::{DownloadExt, PermissionRequestExt, SettingsExt, WebContextExt, WebView, WebViewExt};
+use webkit2gtk::{
+    DownloadExt, PermissionRequestExt, SettingsExt, WebContextExt, WebView, WebViewExt,
+};
 
 const HEADER_CSS: &str = r#"
 headerbar {
@@ -198,8 +200,13 @@ fn build_window(
     if let Some(wsettings) = <WebView as WebViewExt>::settings(&webview) {
         wsettings.set_enable_developer_extras(true);
         wsettings.set_enable_webgl(true);
+        // Medios y WebRTC para voz/audio dentro de DSH.
+        wsettings.set_enable_media(true);
+        wsettings.set_enable_media_stream(true);
+        wsettings.set_enable_webrtc(true);
     }
-    wire_webview(&webview);
+    wire_webview(&webview, app.clone());
+    wire_focus_guard(&window, &webview);
 
     let header = build_header(&app, &webview);
     window.set_titlebar(Some(&header));
@@ -353,13 +360,57 @@ fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     button
 }
 
-fn wire_webview(webview: &WebView) {
-    // La ventana sólo navega a las páginas locales de DSH DKN y de DSH.
+/// Al recuperar el foco de la ventana (por ejemplo, tras desbloquear la sesión),
+/// se reafirma el foco del campo activo para evitar un cursor de text-input stale.
+/// Es una guardia defensiva heredada del antiguo fallo de Electron; en WebKitGTK
+/// no se ha reproducido, pero el coste de dejarla es mínimo.
+fn wire_focus_guard(window: &gtk::ApplicationWindow, webview: &WebView) {
+    let view = webview.clone();
+    window.connect_focus_in_event(move |_, _| {
+        let view = view.clone();
+        let _ = view.grab_focus();
+        let script = r#"(function () {
+            if (!document.hasFocus()) return;
+            var el = document.activeElement;
+            if (!el) return;
+            var editable = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+            if (!editable) return;
+            var start = null, end = null;
+            try {
+                if (typeof el.selectionStart === 'number') {
+                    start = el.selectionStart;
+                    end = el.selectionEnd;
+                }
+            } catch (e) {}
+            try {
+                el.blur();
+                el.focus();
+                if (start !== null && end !== null && typeof el.setSelectionRange === 'function') {
+                    el.setSelectionRange(start, end);
+                }
+            } catch (e) {}
+        })();"#;
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+            view.evaluate_javascript(
+                script,
+                None,
+                None,
+                None::<&gtk::gio::Cancellable>,
+                |_| {},
+            );
+        });
+        gtk::glib::Propagation::Proceed
+    });
+}
+
+fn wire_webview(webview: &WebView, app: Arc<App>) {
+    // La ventana sólo concede permisos a los dos orígenes locales que sirven
+    // DSH DKN y DeepSeek Harness, nunca a cualquier otro puerto de localhost.
     let view = webview.clone();
     webview.connect_permission_request(move |_, request| {
         let allowed = view
             .uri()
-            .map(|uri| uri.starts_with("http://127.0.0.1:") || uri.starts_with("http://localhost:"))
+            .map(|uri| app.allows_local_page(&uri))
             .unwrap_or(false);
         if allowed {
             request.allow();
@@ -384,7 +435,9 @@ fn wire_webview(webview: &WebView) {
 }
 
 fn downloads_directory() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
     let downloads = home.join("Downloads");
     if downloads.is_dir() {
         downloads
@@ -400,7 +453,11 @@ fn unique_download_path(directory: &std::path::Path, suggested: &str) -> std::pa
         .unwrap_or("descarga")
         .trim()
         .to_string();
-    let name = if name.is_empty() { "descarga".to_string() } else { name };
+    let name = if name.is_empty() {
+        "descarga".to_string()
+    } else {
+        name
+    };
     let candidate = directory.join(&name);
     if !candidate.exists() {
         return candidate;
@@ -428,11 +485,7 @@ fn icon_pixbuf(size: i32) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     loader.write(ICON_PNG).ok()?;
     loader.close().ok()?;
     let pixbuf = loader.pixbuf()?;
-    pixbuf.scale_simple(
-        size,
-        size,
-        gtk::gdk_pixbuf::InterpType::Bilinear,
-    )
+    pixbuf.scale_simple(size, size, gtk::gdk_pixbuf::InterpType::Bilinear)
 }
 
 fn print_help() {

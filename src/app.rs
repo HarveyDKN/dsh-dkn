@@ -101,9 +101,15 @@ impl Paths {
             log_file: state_dir.join(APP_SLUG).join("logs/dsh-web.log"),
             install_log_file: state_dir.join(APP_SLUG).join("logs/dsh-install.log"),
             pnpm_store_dir: cache_dir.join(APP_SLUG).join("pnpm-store"),
-            desktop_file: data_dir.join("applications").join(format!("{APP_SLUG}.desktop")),
-            icon_scalable: icon_dir.join("scalable/apps").join(format!("{APP_SLUG}.svg")),
-            icon_png: icon_dir.join("256x256/apps").join(format!("{APP_SLUG}.png")),
+            desktop_file: data_dir
+                .join("applications")
+                .join(format!("{APP_SLUG}.desktop")),
+            icon_scalable: icon_dir
+                .join("scalable/apps")
+                .join(format!("{APP_SLUG}.svg")),
+            icon_png: icon_dir
+                .join("256x256/apps")
+                .join(format!("{APP_SLUG}.png")),
         }
     }
 }
@@ -279,6 +285,33 @@ impl App {
 
     pub fn ui_port(&self) -> u16 {
         self.ui_port.load(Ordering::SeqCst)
+    }
+
+    /// Solo se permiten permisos de WebKit en el servidor de la propia app y en el
+    /// servidor actual de DeepSeek Harness, nunca en cualquier otro `localhost`.
+    pub fn allows_local_page(&self, uri: &str) -> bool {
+        let Some(rest) = uri
+            .strip_prefix("http://127.0.0.1:")
+            .or_else(|| uri.strip_prefix("http://localhost:"))
+        else {
+            return false;
+        };
+        let Some(port) = rest
+            .split(['/', '?', '#'])
+            .next()
+            .and_then(|value| value.parse::<u16>().ok())
+        else {
+            return false;
+        };
+        if port == self.ui_port() {
+            return true;
+        }
+        self.launch
+            .lock()
+            .ok()
+            .and_then(|state| state.port)
+            .map(|launch_port| launch_port == port)
+            .unwrap_or(false)
     }
 
     pub fn launcher_url(&self) -> String {
@@ -627,8 +660,7 @@ impl App {
         if let Some(pnpm) = self.find_pnpm(cfg) {
             return Some((pnpm, Vec::new()));
         }
-        system::find_corepack(&self.paths.home)
-            .map(|corepack| (corepack, vec!["pnpm".to_string()]))
+        system::find_corepack(&self.paths.home).map(|corepack| (corepack, vec!["pnpm".to_string()]))
     }
 
     pub fn install_log_tail(&self, max_lines: usize) -> String {
@@ -645,30 +677,23 @@ impl App {
         let root = root
             .map(str::to_string)
             .or(cfg.dsh_root.clone())
-            .ok_or_else(|| "Elige la carpeta de tu compilación local de DeepSeek Harness.".to_string())?;
+            .ok_or_else(|| {
+                "Elige la carpeta de tu compilación local de DeepSeek Harness.".to_string()
+            })?;
         let root_path = PathBuf::from(&root);
         validate_dsh_root(&root_path)?;
         let root_abs = fs::canonicalize(&root_path).unwrap_or(root_path);
 
-        fs::create_dir_all(&self.paths.app_dir).map_err(|e| {
-            format!(
-                "No se pudo crear {}: {e}",
-                self.paths.app_dir.display()
-            )
-        })?;
+        fs::create_dir_all(&self.paths.app_dir)
+            .map_err(|e| format!("No se pudo crear {}: {e}", self.paths.app_dir.display()))?;
 
         let exe = std::env::current_exe()
             .map_err(|e| format!("No se pudo localizar el ejecutable actual: {e}"))?;
-        let same = fs::canonicalize(&exe).ok()
-            == fs::canonicalize(&self.paths.binary).ok();
+        let same = fs::canonicalize(&exe).ok() == fs::canonicalize(&self.paths.binary).ok();
         if !same {
             let tmp = self.paths.app_dir.join(".dsh-dkn.new");
-            fs::copy(&exe, &tmp).map_err(|e| {
-                format!(
-                    "No se pudo copiar el ejecutable a {}: {e}",
-                    tmp.display()
-                )
-            })?;
+            fs::copy(&exe, &tmp)
+                .map_err(|e| format!("No se pudo copiar el ejecutable a {}: {e}", tmp.display()))?;
             fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
                 .map_err(|e| format!("No se pudo marcar el ejecutable como ejecutable: {e}"))?;
             fs::rename(&tmp, &self.paths.binary)
@@ -704,13 +729,15 @@ impl App {
                 "local".into()
             },
         };
-        let manifest_json =
-            serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".into());
+        let manifest_json = serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".into());
         fs::write(&self.paths.manifest, manifest_json)
             .map_err(|e| format!("No se pudo escribir el manifiesto de instalación: {e}"))?;
 
         {
-            let mut config = self.config.lock().map_err(|_| "Estado bloqueado".to_string())?;
+            let mut config = self
+                .config
+                .lock()
+                .map_err(|_| "Estado bloqueado".to_string())?;
             config.dsh_root = Some(s(&root_abs));
             let _ = config.save(&self.paths.config_file);
         }
@@ -739,12 +766,8 @@ impl App {
             }
         }
         if self.paths.app_dir.exists() {
-            fs::remove_dir_all(&self.paths.app_dir).map_err(|e| {
-                format!(
-                    "No se pudo borrar {}: {e}",
-                    self.paths.app_dir.display()
-                )
-            })?;
+            fs::remove_dir_all(&self.paths.app_dir)
+                .map_err(|e| format!("No se pudo borrar {}: {e}", self.paths.app_dir.display()))?;
             removed += 1;
         }
         refresh_desktop_caches(&self.paths);
@@ -865,13 +888,12 @@ impl App {
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
         }
         let probe = path.join(format!(".dsh-dkn-write-{}", std::process::id()));
-        File::create(&probe)
-            .map_err(|error| {
-                format!(
-                    "La carpeta de datos de DSH {} no se puede escribir: {error}",
-                    path.display()
-                )
-            })?;
+        File::create(&probe).map_err(|error| {
+            format!(
+                "La carpeta de datos de DSH {} no se puede escribir: {error}",
+                path.display()
+            )
+        })?;
         let _ = fs::remove_file(&probe);
         Ok(())
     }
@@ -939,7 +961,11 @@ impl App {
         let port = self.choose_dsh_port(cfg)?;
         let uses_tsx = root.join("node_modules/tsx/package.json").is_file();
 
-        let pnpm = if uses_tsx { None } else { self.pnpm_command(cfg) };
+        let pnpm = if uses_tsx {
+            None
+        } else {
+            self.pnpm_command(cfg)
+        };
         let (program, args): (PathBuf, Vec<String>) = if uses_tsx {
             (
                 PathBuf::from(&node_path),
@@ -1005,8 +1031,9 @@ impl App {
         );
 
         if let Some(parent) = self.paths.log_file.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("No se pudo crear el registro en {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("No se pudo crear el registro en {}: {e}", parent.display())
+            })?;
         }
         let log = File::create(&self.paths.log_file)
             .map_err(|e| format!("No se pudo crear {}: {e}", self.paths.log_file.display()))?;
@@ -1018,6 +1045,18 @@ impl App {
             let _ = file.flush();
         }
 
+        // Si DSH DKN muere de golpe, el hijo directo (normalmente Node) recibe
+        // SIGTERM. Si el padre ya no existe cuando el hijo arranca, se corta ahí.
+        let parent_pid = std::process::id() as libc::pid_t;
+        unsafe {
+            command.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                if libc::getppid() != parent_pid {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
         command.process_group(0);
         let mut child = command
             .spawn()
@@ -1092,7 +1131,10 @@ impl App {
 
 pub fn validate_dsh_root(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
-        return Err(format!("La ruta no existe o no es una carpeta: {}", path.display()));
+        return Err(format!(
+            "La ruta no existe o no es una carpeta: {}",
+            path.display()
+        ));
     }
     if !path.join("package.json").is_file() {
         return Err(format!(
@@ -1215,8 +1257,17 @@ fn random_token() -> String {
 
 fn quote_exec(path: &Path) -> String {
     let raw = path.to_string_lossy();
-    if raw.chars().any(|c| matches!(c, ' ' | '"' | '\'' | '\\' | '$' | '`')) {
-        format!("\"{}\"", raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`"))
+    if raw
+        .chars()
+        .any(|c| matches!(c, ' ' | '"' | '\'' | '\\' | '$' | '`'))
+    {
+        format!(
+            "\"{}\"",
+            raw.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('$', "\\$")
+                .replace('`', "\\`")
+        )
     } else {
         raw.to_string()
     }

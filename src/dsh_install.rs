@@ -9,8 +9,8 @@ use crate::app::{validate_dsh_root, App, Config};
 use crate::system::{self, SystemStatus};
 use serde::Serialize;
 use std::fs::{self, File};
-use std::os::unix::process::CommandExt;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -98,7 +98,11 @@ pub fn view(app: &App) -> InstallView {
 impl App {
     pub fn start_dsh_install(self: &Arc<Self>, destination: Option<String>) -> Result<(), String> {
         let cfg = self.config();
-        let destination = resolve_destination(&self.paths.home, destination.as_deref(), cfg.dsh_root.as_deref())?;
+        let destination = resolve_destination(
+            &self.paths.home,
+            destination.as_deref(),
+            cfg.dsh_root.as_deref(),
+        )?;
         if validate_dsh_root(&destination).is_ok() {
             self.set_dsh_root(&destination);
             let mut state = self.install.lock().map_err(|_| "Estado bloqueado")?;
@@ -188,7 +192,10 @@ fn resolve_destination(
         return Err("Elige una carpeta para el repositorio, no tu home ni la raíz.".into());
     }
     if absolute.is_file() {
-        return Err(format!("{} es un archivo, no una carpeta.", absolute.display()));
+        return Err(format!(
+            "{} es un archivo, no una carpeta.",
+            absolute.display()
+        ));
     }
     Ok(absolute)
 }
@@ -327,7 +334,8 @@ fn ensure_dependencies(app: &Arc<App>, log: &Arc<Log>) -> Result<(), String> {
         if !system::all_ok(&status, &["node", "pnpm"]) {
             if started.elapsed() > DEPENDENCY_TIMEOUT {
                 return Err(
-                    "Se agotó la espera para Node.js/pnpm. Instálalos y vuelve a intentarlo.".into(),
+                    "Se agotó la espera para Node.js/pnpm. Instálalos y vuelve a intentarlo."
+                        .into(),
                 );
             }
             let command = status
@@ -449,11 +457,7 @@ fn is_dsh_checkout(path: &Path) -> bool {
 
 /// Prefiere corepack (respeta `packageManager` del proyecto) y luego la copia
 /// local de pnpm; si no, el pnpm detectado en el sistema.
-fn project_pnpm(
-    app: &App,
-    project: &Path,
-    cfg: &Config,
-) -> Option<(PathBuf, Vec<String>)> {
+fn project_pnpm(app: &App, project: &Path, cfg: &Config) -> Option<(PathBuf, Vec<String>)> {
     if declares_pnpm(project) {
         if let Some(corepack) = system::find_corepack(&app.paths.home) {
             return Some((corepack, vec!["pnpm".to_string()]));
