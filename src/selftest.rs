@@ -65,7 +65,7 @@ pub fn run() -> i32 {
 
     check(
         "version",
-        crate::app::BUNDLED_VERSION == "1.4.1",
+        crate::app::BUNDLED_VERSION == "1.4.2",
         format!("DSH DKN {}", crate::app::BUNDLED_VERSION),
     );
 

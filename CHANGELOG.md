@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.4.2] - 2026-12-17
+
+- Release de prueba de detección de actualizaciones.
+
 ## [1.4.1] - 2026-12-17
 
 - El chequeo de release del lanzador y del agente DSH consulta GitHub al arrancar; ya no se queda 24 h con una versión vieja en caché.
