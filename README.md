@@ -18,6 +18,13 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 > Arriba: el lanzador instalado. La ballenita de DeepSeek en rojo y negro también está disponible como SVG vectorial en [`assets/dsh-dkn.svg`](assets/dsh-dkn.svg).
 
+## Novedades 1.1.0
+
+- Chequeo de la release de DSH DKN en GitHub al arrancar, cacheado 24 h.
+- Aviso discreto de actualización, botón **Actualizar** y enlace **Ver release**.
+- Actualización automática: descarga el AppImage, verifica SHA256, instala y reinicia.
+- `--install`, `--check-launcher` y `--update-launcher` para operar sin abrir la ventana.
+
 ## Novedades 1.0.4
 
 - Permisos de WebKitGTK limitados a los puertos de DSH DKN y del servidor DSH.
@@ -30,11 +37,11 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 ## Uso rápido
 
-Descarga `DSH-DKN-1.0.4-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+Descarga `DSH-DKN-1.1.0-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
 
 ```bash
-chmod +x dist/DSH-DKN-1.0.4-x86_64.AppImage
-./dist/DSH-DKN-1.0.4-x86_64.AppImage
+chmod +x dist/DSH-DKN-1.1.0-x86_64.AppImage
+./dist/DSH-DKN-1.1.0-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
@@ -178,7 +185,7 @@ cargo run --release -- --launcher        # lanzador sin instalar
 cargo run --release -- --installer       # instalador sin instalar
 cargo run --release -- --serve-only      # sirve la UI y no abre ventana
 cargo run --release -- --selftest        # hasta 22 comprobaciones en un directorio temporal
-./dist/DSH-DKN-1.0.4-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+./dist/DSH-DKN-1.1.0-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
 ```
 
 ## Estructura

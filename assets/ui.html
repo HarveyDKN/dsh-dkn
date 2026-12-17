@@ -377,6 +377,7 @@
             <span class="status-sub" id="installer-sub">—</span>
           </div>
           <div class="actions">
+            <button class="btn ghost" id="btn-open-release" type="button" hidden>Ver release</button>
             <button class="btn primary" id="btn-install" type="button">
               <span class="spinner" aria-hidden="true"></span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 18.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -516,6 +517,7 @@
     installerSub: $("#installer-sub"),
     installBtn: $("#btn-install"),
     installLabel: $("#btn-install-label"),
+    openReleaseBtn: $("#btn-open-release"),
     uninstallBtn: $("#btn-uninstall"),
     openAppBtn: $("#btn-open-app"),
     rootInput: $("#dsh-root"),
@@ -617,10 +619,16 @@
   function installState() {
     const s = state.status;
     if (!s) return { label: "Comprobando…", sub: "—" };
+    if (s.installed && s.launcher_update_available) {
+      return {
+        label: "Actualización disponible",
+        sub: "Instalada v" + s.installed_version + " · disponible v" + s.launcher_latest,
+      };
+    }
     if (s.installed && s.update_available) {
       return {
         label: "Actualización disponible",
-        sub: "Instalada v" + s.installed_version + " · disponible v" + s.bundled_version,
+        sub: "Instalada v" + s.installed_version + " · ejecutable actual v" + s.bundled_version,
       };
     }
     if (s.installed) {
@@ -795,7 +803,8 @@
     const info = installState();
     els.cardInstall.textContent = "";
     const installDot = document.createElement("span");
-    installDot.className = "dot " + (s.installed ? (s.update_available ? "warn" : "ok") : "");
+    const hasUpdate = s.launcher_update_available || s.update_available;
+    installDot.className = "dot " + (s.installed ? (hasUpdate ? "warn" : "ok") : "");
     els.cardInstall.appendChild(installDot);
     els.cardInstall.appendChild(document.createTextNode(info.label));
     els.cardInstallMeta.textContent = info.sub;
@@ -803,13 +812,16 @@
     // Instalador
     els.installerStatus.textContent = "";
     const stateDot = document.createElement("span");
-    stateDot.className = "dot " + (s.installed ? (s.update_available ? "warn" : "ok") : "bad");
+    stateDot.className = "dot " + (s.installed ? (hasUpdate ? "warn" : "ok") : "bad");
     els.installerStatus.appendChild(stateDot);
     els.installerStatus.appendChild(document.createTextNode(info.label));
     els.installerSub.textContent = info.sub;
     els.installLabel.textContent = s.installed
-      ? (s.update_available ? "Actualizar a v" + s.bundled_version : "Reinstalar v" + s.bundled_version)
+      ? (s.launcher_update_available
+          ? "Actualizar a v" + s.launcher_latest
+          : s.update_available ? "Actualizar a v" + s.bundled_version : "Reinstalar v" + s.bundled_version)
       : "Instalar DSH DKN";
+    els.openReleaseBtn.hidden = !s.launcher_update_available;
     els.installBtn.title = s.dsh_root_valid ? "" : "Primero instala DeepSeek Harness";
     els.uninstallBtn.disabled = state.busy || !s.installed;
     els.openAppBtn.disabled = state.busy || !s.installed;
@@ -885,7 +897,7 @@
     const s = state.status;
     if (!s) return;
     const starting = s.launch && s.launch.phase === "starting";
-    els.installBtn.disabled = state.busy || !s.dsh_root_valid;
+    els.installBtn.disabled = state.busy || (!s.dsh_root_valid && !s.launcher_update_available);
     els.installBtn.classList.toggle("busy", state.busy);
     els.detectBtn.disabled = state.busy;
     els.uninstallBtn.disabled = state.busy || !s.installed;
@@ -974,14 +986,17 @@
 
   async function install() {
     const root = els.rootInput.value.trim();
-    if (!root) {
+    const remote = state.status && state.status.launcher_update_available;
+    if (!remote && !root) {
       toast("Indica la carpeta de tu compilación local de DeepSeek Harness.", "error");
       return;
     }
     state.busy = true;
     updateBusyState();
     try {
-      const result = await api("/api/install", { method: "POST", body: { dsh_root: root } });
+      const result = remote
+        ? await api("/api/update-launcher", { method: "POST", body: {} })
+        : await api("/api/install", { method: "POST", body: { dsh_root: root } });
       state.status = result.status;
       render();
       toast(result.message, "success", 6000);
@@ -1009,6 +1024,14 @@
     } finally {
       state.busy = false;
       updateBusyState();
+    }
+  }
+
+  async function openRelease() {
+    try {
+      await api("/api/open-release", { method: "POST", body: {} });
+    } catch (error) {
+      toast(error.message, "error");
     }
   }
 
@@ -1168,6 +1191,7 @@
   els.launchBtn.addEventListener("click", startLaunch);
   els.stopBtn.addEventListener("click", stopLaunch);
   els.installBtn.addEventListener("click", install);
+  els.openReleaseBtn.addEventListener("click", openRelease);
   els.uninstallBtn.addEventListener("click", uninstall);
   els.detectBtn.addEventListener("click", detect);
   els.openBrowser.addEventListener("click", openInBrowser);

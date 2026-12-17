@@ -52,11 +52,35 @@ fn main() {
     if args.iter().any(|a| a == "--selftest") {
         std::process::exit(selftest::run());
     }
+    if args.iter().any(|a| a == "--install") {
+        let app = App::new(Mode::Installer);
+        match app.install(None) {
+            Ok(message) => println!("{message}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--check-launcher") {
+        let app = App::new(Mode::Installer);
+        app.check_launcher_update();
+        println!("{}", serde_json::to_string_pretty(&app.status()).unwrap_or_default());
+        return;
+    }
+    if args.iter().any(|a| a == "--update-launcher") {
+        let app = App::new(Mode::Installer);
+        app.check_launcher_update();
+        match app.update_launcher() {
+            Ok(message) => println!("{message}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return;
+    }
 
     let screenshot = parse_screenshot(&args);
     let open_url = parse_option(&args, "--open-url");
     let mode = detect_mode(&args);
     let app = App::new(mode);
+    app.start_launcher_check();
     let port = match server::start(app.clone()) {
         Ok(port) => port,
         Err(error) => {

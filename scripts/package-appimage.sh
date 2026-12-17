@@ -17,10 +17,8 @@ TOOL="$TOOL_DIR/squashfs-root/AppRun"
 
 log() { printf '\033[1;31m▸\033[0m %s\n' "$*"; }
 
-if [[ ! -x "$BIN" ]]; then
-  log "Compilando DSH DKN $VERSION…"
-  (cd "$ROOT" && cargo build --release)
-fi
+log "Compilando DSH DKN $VERSION…"
+(cd "$ROOT" && cargo build --release)
 
 log "Preparando AppDir…"
 rm -rf "$APPDIR"
@@ -53,6 +51,7 @@ mkdir -p "$ROOT/dist"
 rm -f "$OUT"
 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT"
 chmod 0755 "$OUT"
+(cd "$ROOT/dist" && sha256sum "$(basename "$OUT")" > SHA256SUMS)
 
 log "Listo: $OUT"
 ls -lh "$OUT"

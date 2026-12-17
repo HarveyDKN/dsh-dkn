@@ -64,6 +64,10 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
         return send_json(req, 200, &sanitized_status(app));
     }
 
+    if is_get && path == "/api/update" {
+        return send_json(req, 200, &sanitized_status(app));
+    }
+
     if is_get && path == "/api/log" {
         let lines = query_param(&query, "tail")
             .and_then(|value| value.parse::<usize>().ok())
@@ -83,6 +87,18 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             Ok(message) => api_ok(req, app, message),
             Err(error) => api_error(req, 400, error),
         };
+    }
+
+    if is_post && path == "/api/update-launcher" {
+        return match app.update_launcher() {
+            Ok(message) => api_ok(req, app, message),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/open-release" {
+        app.open_release();
+        return api_ok(req, app, "Release abierta.".into());
     }
 
     if is_post && path == "/api/uninstall" {

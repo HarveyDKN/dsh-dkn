@@ -69,6 +69,7 @@ pub struct Paths {
     pub log_file: PathBuf,
     pub install_log_file: PathBuf,
     pub pnpm_store_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub desktop_file: PathBuf,
     pub icon_scalable: PathBuf,
     pub icon_png: PathBuf,
@@ -101,6 +102,7 @@ impl Paths {
             log_file: state_dir.join(APP_SLUG).join("logs/dsh-web.log"),
             install_log_file: state_dir.join(APP_SLUG).join("logs/dsh-install.log"),
             pnpm_store_dir: cache_dir.join(APP_SLUG).join("pnpm-store"),
+            cache_dir: cache_dir.join(APP_SLUG),
             desktop_file: data_dir
                 .join("applications")
                 .join(format!("{APP_SLUG}.desktop")),
@@ -197,6 +199,28 @@ pub struct App {
     pub install_cancel: AtomicBool,
     pub distro: Distro,
     pub exiting: AtomicBool,
+    launcher: Mutex<LauncherState>,
+}
+
+#[derive(Clone, Default)]
+struct LauncherState {
+    latest: Option<String>,
+    release_url: Option<String>,
+    asset_url: Option<String>,
+    asset_name: Option<String>,
+    sha_url: Option<String>,
+    checking: bool,
+    checked: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+struct LauncherCache {
+    checked_at: u64,
+    version: String,
+    release_url: String,
+    asset_url: Option<String>,
+    asset_name: Option<String>,
+    sha_url: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -251,6 +275,14 @@ pub struct Status {
     pub launch: LaunchStatus,
     pub paths: PathsStatus,
     pub desktop_installed: bool,
+    pub launcher_latest: Option<String>,
+    pub launcher_update_available: bool,
+    pub launcher_release_url: Option<String>,
+    pub launcher_asset_url: Option<String>,
+    pub launcher_sha_url: Option<String>,
+    pub launcher_asset_name: Option<String>,
+    pub launcher_checking: bool,
+    pub launcher_checked: bool,
     pub ui_port: u16,
 }
 
@@ -276,6 +308,7 @@ impl App {
             install_cancel: AtomicBool::new(false),
             distro: Distro::detect(),
             exiting: AtomicBool::new(false),
+            launcher: Mutex::new(LauncherState::default()),
         })
     }
 
@@ -341,6 +374,10 @@ impl App {
 
     pub fn is_installed(&self) -> bool {
         self.paths.binary.is_file() && self.installed_manifest().is_some()
+    }
+
+    fn log_file(&self) -> &Path {
+        &self.paths.log_file
     }
 
     pub fn log_tail(&self, max_lines: usize) -> String {
@@ -432,6 +469,13 @@ impl App {
         let dsh_home_display = display_home(&dsh_home, &self.paths.home);
         let manifest = self.installed_manifest();
         let installed = self.is_installed();
+        let installed_version = manifest.as_ref().map(|m| m.version.clone());
+        let launcher = self.launcher.lock().map(|l| l.clone()).unwrap_or_default();
+        let launcher_update_available = launcher
+            .latest
+            .as_deref()
+            .map(|latest| version_gt(latest, installed_version.as_deref().unwrap_or(BUNDLED_VERSION)))
+            .unwrap_or(false);
         let roots = self.cached_roots(&cfg);
         let root = cfg
             .dsh_root
@@ -463,7 +507,7 @@ impl App {
             mode: self.mode.as_str().to_string(),
             bundled_version: BUNDLED_VERSION.to_string(),
             installed,
-            installed_version: manifest.as_ref().map(|m| m.version.clone()),
+            installed_version,
             installed_at: manifest.as_ref().map(|m| m.installed_at),
             update_available: manifest
                 .as_ref()
@@ -499,6 +543,14 @@ impl App {
                 icon: s(&self.paths.icon_scalable),
             },
             desktop_installed: self.paths.desktop_file.is_file(),
+            launcher_latest: launcher.latest,
+            launcher_update_available,
+            launcher_release_url: launcher.release_url,
+            launcher_asset_url: launcher.asset_url,
+            launcher_sha_url: launcher.sha_url,
+            launcher_asset_name: launcher.asset_name,
+            launcher_checking: launcher.checking,
+            launcher_checked: launcher.checked,
             ui_port: self.ui_port(),
         }
     }
@@ -749,6 +801,110 @@ impl App {
         Ok(format!(
             "DSH DKN {BUNDLED_VERSION} instalado. Ya aparece en tu lanzador de aplicaciones."
         ))
+    }
+
+    pub fn start_launcher_check(self: &Arc<Self>) {
+        let app = self.clone();
+        thread::spawn(move || app.check_launcher_update());
+    }
+
+    pub fn check_launcher_update(&self) {
+        if let Ok(mut launcher) = self.launcher.lock() {
+            launcher.checking = true;
+        }
+        let cache_path = self.paths.cache_dir.join("launcher-update.json");
+        if let Ok(raw) = fs::read_to_string(&cache_path) {
+            if let Ok(cache) = serde_json::from_str::<LauncherCache>(&raw) {
+                if now_unix().saturating_sub(cache.checked_at) < 24 * 60 * 60 {
+                    self.apply_launcher_cache(&cache);
+                    return;
+                }
+            }
+        }
+        match fetch_dsh_release() {
+            Ok(cache) => {
+                let _ = fs::create_dir_all(&self.paths.cache_dir);
+                if let Ok(raw) = serde_json::to_string_pretty(&cache) {
+                    let _ = fs::write(&cache_path, raw);
+                }
+                self.apply_launcher_cache(&cache);
+            }
+            Err(_error) => {
+                if let Ok(mut launcher) = self.launcher.lock() {
+                    launcher.checking = false;
+                    launcher.checked = true;
+                }
+            }
+        }
+    }
+
+    fn apply_launcher_cache(&self, cache: &LauncherCache) {
+        if let Ok(mut launcher) = self.launcher.lock() {
+            launcher.latest = Some(cache.version.clone());
+            launcher.release_url = Some(cache.release_url.clone());
+            launcher.asset_url = cache.asset_url.clone();
+            launcher.asset_name = cache.asset_name.clone();
+            launcher.sha_url = cache.sha_url.clone();
+            launcher.checking = false;
+            launcher.checked = true;
+        }
+    }
+
+    pub fn update_launcher(&self) -> Result<String, String> {
+        let launcher = self.launcher.lock().map(|l| l.clone()).unwrap_or_default();
+        let version = launcher.latest.ok_or_else(|| "No hay una versión nueva de DSH DKN.".to_string())?;
+        let installed = self
+            .installed_manifest()
+            .map(|m| m.version)
+            .unwrap_or_else(|| BUNDLED_VERSION.to_string());
+        if !version_gt(&version, &installed) {
+            return Err("DSH DKN ya está al día.".to_string());
+        }
+        let asset_url = launcher.asset_url.ok_or_else(|| "La release no adjunta el AppImage.".to_string())?;
+        let sha_url = launcher.sha_url.ok_or_else(|| "La release no adjunta SHA256SUMS.".to_string())?;
+        let asset_name = launcher.asset_name.ok_or_else(|| "La release no indica el nombre del AppImage.".to_string())?;
+        let directory = self.paths.cache_dir.join("update").join(version.replace('/', "_"));
+        fs::create_dir_all(&directory).map_err(|e| format!("No se pudo crear la descarga: {e}"))?;
+        let asset_path = directory.join(&asset_name);
+        let sha_path = directory.join("SHA256SUMS");
+        download_file(&asset_url, &asset_path)?;
+        download_file(&sha_url, &sha_path)?;
+        let expected = expected_hash(&sha_path, &asset_name)?;
+        let actual = file_hash(&asset_path)?;
+        if !expected.eq_ignore_ascii_case(&actual) {
+            return Err(format!("SHA256 inválido: esperado {expected}, obtenido {actual}."));
+        }
+        let _ = fs::set_permissions(&asset_path, fs::Permissions::from_mode(0o755));
+        let output = Command::new(&asset_path)
+            .arg("--install")
+            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+            .output()
+            .map_err(|e| format!("No se pudo ejecutar el nuevo AppImage: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("El nuevo AppImage no pudo instalarse: {}", tail(&String::from_utf8_lossy(&output.stderr))));
+        }
+        let installed_now = self.installed_manifest().map(|m| m.version).unwrap_or_default();
+        if installed_now != version {
+            return Err(format!("La instalación quedó en v{installed_now}, no en v{version}."));
+        }
+        if std::env::var_os("DSH_DKN_NO_RESTART").is_none() {
+            self.stop_launch();
+            let exe = self.paths.binary.display().to_string().replace('\'', "'\\''");
+            let _ = Command::new("sh")
+                .arg("-c")
+                .arg(format!("sleep 2; exec '{exe}' --launcher"))
+                .spawn();
+            std::process::exit(0);
+        }
+        Ok(format!("DSH DKN actualizado a v{version}."))
+    }
+
+    pub fn open_release(&self) {
+        if let Ok(launcher) = self.launcher.lock() {
+            if let Some(url) = &launcher.release_url {
+                let _ = Command::new("xdg-open").arg(url).spawn();
+            }
+        }
     }
 
     pub fn uninstall(&self) -> Result<String, String> {
@@ -1230,6 +1386,100 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
         .parse()
         .unwrap_or(0);
     Some((major, minor, patch))
+}
+
+fn version_gt(left: &str, right: &str) -> bool {
+    let parse = |version: &str| -> Vec<u64> {
+        version.split(['.', '-', '+']).map(|part| part.parse::<u64>().unwrap_or(0)).collect()
+    };
+    let mut a = parse(left);
+    let mut b = parse(right);
+    let length = a.len().max(b.len());
+    a.resize(length, 0);
+    b.resize(length, 0);
+    a > b
+}
+
+fn download_file(url: &str, destination: &Path) -> Result<(), String> {
+    let output = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "5", "--max-time", "300", "-o"])
+        .arg(destination)
+        .arg(url)
+        .output()
+        .map_err(|e| format!("No se pudo descargar la actualización: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("No se pudo descargar la actualización: {}", tail(&String::from_utf8_lossy(&output.stderr))));
+    }
+    Ok(())
+}
+
+fn expected_hash(path: &Path, asset_name: &str) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("No se pudo leer SHA256SUMS: {e}"))?;
+    text.lines()
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            let hash = fields.next()?;
+            let name = fields.next()?;
+            (name == asset_name).then(|| hash.to_string())
+        })
+        .ok_or_else(|| format!("SHA256SUMS no contiene a {asset_name}."))
+}
+
+fn file_hash(path: &Path) -> Result<String, String> {
+    let output = Command::new("sha256sum").arg(path).output().map_err(|e| format!("No se pudo calcular el SHA256: {e}"))?;
+    if !output.status.success() {
+        return Err("sha256sum falló.".into());
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .map(str::to_string)
+        .ok_or_else(|| "sha256sum no devolvió un hash.".into())
+}
+
+fn fetch_dsh_release() -> Result<LauncherCache, String> {
+    let output = Command::new("curl")
+        .args([
+            "-fsSL", "--connect-timeout", "4", "--max-time", "10",
+            "-H", "User-Agent: DSH-DKN",
+            "-H", "Accept: application/vnd.github+json",
+            "https://api.github.com/repos/HarveyDKN/dsh-dkn/releases/latest",
+        ])
+        .output()
+        .map_err(|e| format!("curl falló: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("HTTP falló: {}", tail(&String::from_utf8_lossy(&output.stderr))));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Respuesta de GitHub inválida: {e}"))?;
+    let tag = value.get("tag_name").and_then(|v| v.as_str()).ok_or("release sin tag")?;
+    let release_url = value.get("html_url").and_then(|v| v.as_str()).ok_or("release sin URL")?.to_string();
+    let assets = value.get("assets").and_then(|v| v.as_array()).ok_or("release sin assets")?;
+    let mut asset_url = None;
+    let mut asset_name = None;
+    let mut sha_url = None;
+    for asset in assets {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+        if name.ends_with("-x86_64.AppImage") {
+            asset_url = Some(url.to_string());
+            asset_name = Some(name.to_string());
+        } else if name == "SHA256SUMS" {
+            sha_url = Some(url.to_string());
+        }
+    }
+    Ok(LauncherCache {
+        checked_at: now_unix(),
+        version: tag.trim_start_matches('v').to_string(),
+        release_url,
+        asset_url,
+        asset_name,
+        sha_url,
+    })
+}
+
+fn tail(text: &str) -> String {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).last().unwrap_or("sin detalle").chars().take(240).collect()
 }
 
 fn now_unix() -> u64 {

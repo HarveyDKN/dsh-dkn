@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0] - 2026-12-17
+
+- Chequeo en segundo plano de la release del lanzador en GitHub.
+- Aviso discreto de versión disponible, con `Ver release` y `Actualizar`.
+- Autoactualización: descarga el AppImage, verifica SHA256, ejecuta `--install` y reinicia.
+- Nueva opción `--install` sin interfaz para instalar/actualizar el ejecutable.
+- `--check-launcher` y `--update-launcher` para diagnóstico sin abrir ventana.
+
 ## [1.0.4] - 2026-12-16
 
 - Permisos de WebKitGTK limitados a los puertos de DSH DKN y de DSH.
