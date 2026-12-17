@@ -5,6 +5,9 @@ edition = "2021"
 rust-version = "1.75"
 description = "DSH DKN: lanzador de escritorio e instalador de DeepSeek Harness"
 license = "MIT"
+authors = ["HarveyDKN"]
+repository = "https://github.com/HarveyDKN/dsh-dkn"
+readme = "README.md"
 
 [dependencies]
 gtk = "0.18"

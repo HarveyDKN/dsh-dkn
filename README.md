@@ -1,5 +1,7 @@
 # DSH DKN
 
+**Autor:** [HarveyDKN](https://github.com/HarveyDKN) · **Licencia:** MIT (ver `LICENSE`).
+
 Lanzador de escritorio e instalador para **DeepSeek Harness**, escrito en Rust y dibujado con WebKitGTK. En lugar de abrir una pestaña del navegador, DSH DKN abre DeepSeek Harness en una ventana propia —con su icono en el lanzador de aplicaciones de Fedora— y arranca el servidor local por ti.
 
 Desde la versión **1.0.1** también puede preparar DeepSeek Harness desde cero, y desde **1.0.2** conserva de forma explícita las sesiones, los espacios de trabajo y la carpeta de datos de DSH: clona `https://github.com/deepseek-ai/deepseek-harness`, instala sus dependencias y lo compila. Si falta algo en el sistema, DSH DKN identifica tu distribución, te muestra el comando correcto y lo abre en una terminal para que introduzcas tu contraseña de `sudo`.
@@ -11,6 +13,8 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 - La app instalada abre un *splash* con **Iniciar DeepSeek Harness** y lo carga en un webview interno.
 
 ![Lanzador de DSH DKN](assets/screenshots/launcher.png)
+
+*Captura recortada para no mostrar rutas locales del equipo.*
 
 > Arriba: el lanzador instalado. La ballenita de DeepSeek en rojo y negro también está disponible como SVG vectorial en [`assets/dsh-dkn.svg`](assets/dsh-dkn.svg).
 
@@ -34,6 +38,8 @@ chmod +x dist/DSH-DKN-1.0.4-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
+
+*Captura recortada para no mostrar rutas locales del equipo.*
 
 ### Si ya tienes DeepSeek Harness compilado
 
@@ -210,3 +216,9 @@ Aplicación_DSH_DKN/
 - **No arranca el servidor**: revisa `~/.local/state/dsh-dkn/logs/dsh-web.log` o el botón **Ver** del registro.
 - **El AppImage no se abre**: instala `fuse` y `fuse-libs`, o ejecútalo con `--appimage-extract-and-run`.
 - **No aparece el icono en el menú**: cierra y vuelve a abrir el menú de actividades; el instalador ejecuta `update-desktop-database` y `gtk-update-icon-cache` cuando están disponibles.
+
+## Autor y licencia
+
+- Autor: [HarveyDKN](https://github.com/HarveyDKN)
+- Licencia: MIT; texto completo en [LICENSE](LICENSE).
+- DSH DKN no es un producto oficial de DeepSeek.
