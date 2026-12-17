@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.4.1] - 2026-12-17
+
+- El chequeo de release del lanzador y del agente DSH consulta GitHub al arrancar; ya no se queda 24 h con una versión vieja en caché.
+
 ## [1.4.0] - 2026-12-17
 
 - "Abrir en el navegador" ahora inicia DeepSeek Harness si estaba apagado, espera la URL y abre el navegador.

@@ -867,7 +867,10 @@ impl App {
 
     pub fn start_dsh_agent_check(self: &Arc<Self>) {
         let app = self.clone();
-        thread::spawn(move || app.check_dsh_agent_update());
+        thread::spawn(move || loop {
+            app.check_dsh_agent_update();
+            thread::sleep(Duration::from_secs(600));
+        });
     }
 
     pub fn check_dsh_agent_update(&self) {
@@ -875,14 +878,6 @@ impl App {
             state.checking = true;
         }
         let cache_path = self.paths.cache_dir.join("dsh-agent-update.json");
-        if let Ok(raw) = fs::read_to_string(&cache_path) {
-            if let Ok(cache) = serde_json::from_str::<DshAgentCache>(&raw) {
-                if now_unix().saturating_sub(cache.checked_at) < 24 * 60 * 60 {
-                    self.apply_dsh_agent_cache(&cache);
-                    return;
-                }
-            }
-        }
         match fetch_dsh_agent_release() {
             Ok(cache) => {
                 let _ = fs::create_dir_all(&self.paths.cache_dir);
@@ -947,7 +942,10 @@ impl App {
 
     pub fn start_launcher_check(self: &Arc<Self>) {
         let app = self.clone();
-        thread::spawn(move || app.check_launcher_update());
+        thread::spawn(move || loop {
+            app.check_launcher_update();
+            thread::sleep(Duration::from_secs(600));
+        });
     }
 
     pub fn check_launcher_update(&self) {
@@ -955,14 +953,6 @@ impl App {
             launcher.checking = true;
         }
         let cache_path = self.paths.cache_dir.join("launcher-update.json");
-        if let Ok(raw) = fs::read_to_string(&cache_path) {
-            if let Ok(cache) = serde_json::from_str::<LauncherCache>(&raw) {
-                if now_unix().saturating_sub(cache.checked_at) < 24 * 60 * 60 {
-                    self.apply_launcher_cache(&cache);
-                    return;
-                }
-            }
-        }
         match fetch_dsh_release() {
             Ok(cache) => {
                 let _ = fs::create_dir_all(&self.paths.cache_dir);
