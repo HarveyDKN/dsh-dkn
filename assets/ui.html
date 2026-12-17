@@ -409,6 +409,17 @@
           <div class="chips" id="root-chips"></div>
           <p class="hint" id="root-hint">Indica la carpeta donde compilaste DeepSeek Harness (la que contiene <span class="mono">apps/cli/src/bin.ts</span>).</p>
 
+          <div class="card-head" style="margin-top: 16px;">
+            <span class="k">Versión del agente DeepSeek Harness</span>
+            <span class="pill" id="dsh-agent-pill">Comprobando…</span>
+          </div>
+          <p class="hint" id="dsh-agent-hint">—</p>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn ghost small" id="btn-check-dsh" type="button">Comprobar versión</button>
+            <button class="btn primary small" id="btn-update-dsh" type="button" hidden>Actualizar DeepSeek Harness</button>
+            <button class="btn ghost small" id="btn-open-dsh-release" type="button" hidden>Ver release</button>
+          </div>
+
           <div id="dsh-install-box">
             <div class="actions" style="margin-top: 12px;">
               <button class="btn primary" id="btn-install-dsh" type="button">
@@ -525,6 +536,11 @@
     rootChips: $("#root-chips"),
     rootHint: $("#root-hint"),
     dshStatePill: $("#dsh-state-pill"),
+    dshAgentPill: $("#dsh-agent-pill"),
+    dshAgentHint: $("#dsh-agent-hint"),
+    checkDshBtn: $("#btn-check-dsh"),
+    updateDshBtn: $("#btn-update-dsh"),
+    openDshReleaseBtn: $("#btn-open-dsh-release"),
     dshInstallBox: $("#dsh-install-box"),
     installDshBtn: $("#btn-install-dsh"),
     installDshLabel: $("#btn-install-dsh-label"),
@@ -712,13 +728,14 @@
     const s = state.status;
     if (!s) return;
     const install = s.dsh_install || { phase: "idle" };
+    const updating = !!install.update;
     const running = ["checking", "waiting-dependencies", "cloning", "installing", "building"].includes(install.phase);
-    els.dshStatePill.textContent = s.dsh_root_valid ? "Compilación lista" : (running ? "Instalando…" : "No encontrada");
+    els.dshStatePill.textContent = running ? (updating ? "Actualizando…" : "Instalando…") : (s.dsh_root_valid ? "Compilación lista" : "No encontrada");
     els.dshInstallBox.hidden = s.dsh_root_valid && !running;
     els.installDshBtn.disabled = state.busy || running;
     els.installDshBtn.classList.toggle("busy", running);
     els.cancelDshBtn.hidden = !running;
-    els.installDshLabel.textContent = running ? "Instalando…" : "Instalar DeepSeek Harness";
+    els.installDshLabel.textContent = running ? (updating ? "Actualizando…" : "Instalando…") : "Instalar DeepSeek Harness";
     const showProgress = running || install.phase === "failed" || install.phase === "cancelled";
     els.dshInstallProgress.hidden = !showProgress;
     els.dshInstallLog.hidden = !showProgress;
@@ -739,6 +756,23 @@
       }
       state.lastInstallPhase = install.phase;
     }
+  }
+
+  function renderDshAgentUpdate() {
+    const s = state.status;
+    if (!s) return;
+    const local = s.dsh_agent_version;
+    const latest = s.dsh_agent_latest;
+    els.dshAgentPill.textContent = s.dsh_agent_update_available
+      ? "v" + latest + " disponible"
+      : (s.dsh_agent_checked ? "Al día" : "Comprobando…");
+    els.dshAgentHint.textContent = local
+      ? "Instalada v" + local + (s.dsh_agent_update_available ? " · disponible v" + latest : "") 
+      : "Sin versión local detectada.";
+    els.updateDshBtn.hidden = !s.dsh_agent_update_available;
+    els.openDshReleaseBtn.hidden = !s.dsh_agent_update_available;
+    els.checkDshBtn.disabled = state.busy || !s.dsh_root_valid;
+    els.updateDshBtn.disabled = state.busy || !s.dsh_root_valid;
   }
 
   function render() {
@@ -852,6 +886,7 @@
 
     renderDependencies();
     renderDshInstall();
+    renderDshAgentUpdate();
 
     // Chips de rutas
     renderChips(s.dsh_roots || []);
@@ -1191,6 +1226,26 @@
   els.launchBtn.addEventListener("click", startLaunch);
   els.stopBtn.addEventListener("click", stopLaunch);
   els.installBtn.addEventListener("click", install);
+  els.checkDshBtn.addEventListener("click", async () => {
+    try {
+      const result = await api("/api/check-dsh", { method: "POST", body: {} });
+      if (result.status) { state.status = result.status; render(); }
+      toast(result.message || "Versión comprobada.", "success");
+    } catch (error) { toast(error.message, "error"); }
+  });
+  els.updateDshBtn.addEventListener("click", async () => {
+    if (!window.confirm("¿Actualizar DeepSeek Harness? Se hará git fetch/checkout, pnpm install y build; si algo falla se intentará volver al commit anterior.")) return;
+    try {
+      const result = await api("/api/update-dsh", { method: "POST", body: {} });
+      if (result.status) { state.status = result.status; render(); }
+      toast(result.message || "Actualizando DeepSeek Harness…", "success", 8000);
+    } catch (error) { toast(error.message, "error", 10000); }
+  });
+  els.openDshReleaseBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/open-dsh-release", { method: "POST", body: {} });
+    } catch (error) { toast(error.message, "error"); }
+  });
   els.openReleaseBtn.addEventListener("click", openRelease);
   els.uninstallBtn.addEventListener("click", uninstall);
   els.detectBtn.addEventListener("click", detect);

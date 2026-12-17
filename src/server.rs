@@ -45,6 +45,24 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
         return send_text(req, 401, "Se requiere el token de esta sesión de DSH DKN.");
     }
 
+    if is_get && path == "/browser-login" {
+        let Some((name, value)) = app.browser_cookie() else {
+            return send_text(req, 400, "Abre DeepSeek Harness primero para obtener una sesión.");
+        };
+        let Some(target) = app.launch_url() else {
+            return send_text(req, 400, "DeepSeek Harness no está iniciado.");
+        };
+        let clean = target.split('?').next().unwrap_or(&target);
+        let mut response = Response::from_data(Vec::new()).with_status_code(303);
+        response.add_header(make_header("Location", clean));
+        response.add_header(make_header(
+            "Set-Cookie",
+            &format!("{name}={value}; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict"),
+        ));
+        response.add_header(make_header("Cache-Control", "no-store"));
+        return req.respond(response);
+    }
+
     if is_get && (path == "/" || path == "/index.html") {
         let requested =
             query_param(&query, "view").unwrap_or_else(|| app.mode.as_str().to_string());
@@ -87,6 +105,23 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             Ok(message) => api_ok(req, app, message),
             Err(error) => api_error(req, 400, error),
         };
+    }
+
+    if is_post && path == "/api/update-dsh" {
+        return match app.start_dsh_update() {
+            Ok(()) => api_ok(req, app, "Actualizando DeepSeek Harness…".into()),
+            Err(error) => api_error(req, 400, error),
+        };
+    }
+
+    if is_post && path == "/api/check-dsh" {
+        app.check_dsh_agent_update();
+        return api_ok(req, app, "Versión de DeepSeek Harness comprobada.".into());
+    }
+
+    if is_post && path == "/api/open-dsh-release" {
+        app.open_dsh_release();
+        return api_ok(req, app, "Release abierta.".into());
     }
 
     if is_post && path == "/api/update-launcher" {

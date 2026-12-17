@@ -37,7 +37,7 @@ pub enum Phase {
 }
 
 impl Phase {
-    fn running(self) -> bool {
+    pub fn running(self) -> bool {
         matches!(
             self,
             Phase::Checking
@@ -56,6 +56,7 @@ pub struct InstallState {
     pub message: Option<String>,
     pub error: Option<String>,
     pub pgid: Option<i32>,
+    pub update: bool,
 }
 
 impl InstallState {
@@ -71,10 +72,11 @@ pub struct InstallView {
     pub message: Option<String>,
     pub error: Option<String>,
     pub log: String,
+    pub update: bool,
 }
 
 pub fn view(app: &App) -> InstallView {
-    let (phase, destination, message, error) = app
+    let (phase, destination, message, error, update) = app
         .install
         .lock()
         .map(|state| {
@@ -83,15 +85,17 @@ pub fn view(app: &App) -> InstallView {
                 state.destination.clone(),
                 state.message.clone(),
                 state.error.clone(),
+                state.update,
             )
         })
-        .unwrap_or((Phase::Idle, None, None, None));
+        .unwrap_or((Phase::Idle, None, None, None, false));
     InstallView {
         phase,
         destination,
         message,
         error,
         log: app.install_log_tail(80),
+        update,
     }
 }
 
@@ -133,6 +137,7 @@ impl App {
             state.message = Some("Comprobando dependencias…".into());
             state.error = None;
             state.pgid = None;
+            state.update = false;
         }
         if let Some(parent) = self.paths.install_log_file.parent() {
             fs::create_dir_all(parent)
@@ -225,6 +230,89 @@ fn run(app: Arc<App>, destination: PathBuf) {
             }
         }
     }
+}
+
+pub fn run_update(app: Arc<App>, root: PathBuf, tag: String) {
+    let result = update_inner(&app, &root, &tag);
+    let cancelled = app.install_cancel.load(Ordering::SeqCst);
+    let phase = match (&result, cancelled) {
+        (Ok(_), _) => Phase::Ready,
+        (Err(_), true) => Phase::Cancelled,
+        (Err(_), false) => Phase::Failed,
+    };
+    if let Ok(mut state) = app.install.lock() {
+        state.phase = Some(phase);
+        state.pgid = None;
+        state.update = true;
+        match &result {
+            Ok(message) => {
+                state.message = Some(message.clone());
+                state.error = None;
+            }
+            Err(error) => {
+                state.error = Some(error.clone());
+                state.message = Some("No se pudo actualizar DeepSeek Harness.".into());
+            }
+        }
+    }
+}
+
+fn update_inner(app: &Arc<App>, root: &Path, tag: &str) -> Result<String, String> {
+    let log = Arc::new(Log::open(&app.paths.install_log_file)?);
+    log.line("DSH DKN · actualización de DeepSeek Harness");
+    log.line(format!("Objetivo: {tag}"));
+    ensure_dependencies(app, &log)?;
+    if app.install_cancel.load(Ordering::SeqCst) {
+        return Err("Actualización cancelada.".into());
+    }
+    let git = system::find_bin("git").ok_or_else(|| "No se encontró git.".to_string())?;
+    let status = Command::new(&git)
+        .args(["-C", &root.to_string_lossy(), "status", "--porcelain"])
+        .output()
+        .map_err(|e| format!("No se pudo revisar el checkout: {e}"))?;
+    if !status.stdout.is_empty() {
+        return Err("El checkout de DeepSeek Harness tiene cambios locales; no se actualizó.".into());
+    }
+    let old = Command::new(&git)
+        .args(["-C", &root.to_string_lossy(), "rev-parse", "HEAD"])
+        .output()
+        .map_err(|e| format!("No se pudo leer el commit actual: {e}"))?;
+    let old_commit = String::from_utf8_lossy(&old.stdout).trim().to_string();
+    if old_commit.is_empty() {
+        return Err("No se pudo identificar el commit actual.".into());
+    }
+    let result = update_checkout_and_build(app, &log, &git, root, &root.to_string_lossy(), tag);
+    if result.is_err() {
+        log.line(format!("Restaurando el commit anterior {old_commit}…"));
+        let _ = Command::new(&git)
+            .args(["-C", &root.to_string_lossy(), "checkout", &old_commit])
+            .status();
+    }
+    result
+}
+
+fn update_checkout_and_build(
+    app: &Arc<App>, log: &Arc<Log>, git: &Path, root: &Path, root_raw: &str, tag: &str,
+) -> Result<String, String> {
+    let path_env = path_env(app);
+    run_step(app, log, git, &["-C".into(), root_raw.into(), "fetch".into(), "--tags".into(), "origin".into()], root, &path_env, "git fetch")?;
+    run_step(app, log, git, &["-C".into(), root_raw.into(), "checkout".into(), tag.into()], root, &path_env, "git checkout")?;
+    let store_dir = app.paths.pnpm_store_dir.to_string_lossy().to_string();
+    set_phase(app, Phase::Installing, "Instalando dependencias con pnpm…", log);
+    run_pnpm(app, root, &["install", "--store-dir", &store_dir], "pnpm install", log)?;
+    set_phase(app, Phase::Building, "Compilando DeepSeek Harness…", log);
+    run_pnpm(app, root, &["run", "build"], "pnpm run build", log)?;
+    validate_dsh_root(root)?;
+    if !root.join("node_modules/tsx/package.json").is_file() {
+        return Err("La compilación terminó pero falta node_modules/tsx.".into());
+    }
+    if !root.join("apps/web/dist/index.html").is_file() {
+        return Err("La compilación terminó pero falta apps/web/dist.".into());
+    }
+    app.set_dsh_root(root);
+    let message = format!("DeepSeek Harness actualizado a {tag}. Reinicia el servidor para usar la nueva versión.");
+    log.line(&message);
+    Ok(message)
 }
 
 fn run_inner(app: &Arc<App>, destination: &Path) -> Result<String, String> {

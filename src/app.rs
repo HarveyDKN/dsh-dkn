@@ -200,6 +200,31 @@ pub struct App {
     pub distro: Distro,
     pub exiting: AtomicBool,
     launcher: Mutex<LauncherState>,
+    browser_cookie: Mutex<Option<BrowserCookie>>,
+    dsh_agent: Mutex<DshAgentState>,
+}
+
+#[derive(Clone, Default)]
+struct DshAgentState {
+    latest: Option<String>,
+    tag: Option<String>,
+    release_url: Option<String>,
+    checking: bool,
+    checked: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+struct DshAgentCache {
+    checked_at: u64,
+    version: String,
+    tag: String,
+    release_url: String,
+}
+
+#[derive(Clone, Default)]
+struct BrowserCookie {
+    name: String,
+    value: String,
 }
 
 #[derive(Clone, Default)]
@@ -283,6 +308,12 @@ pub struct Status {
     pub launcher_asset_name: Option<String>,
     pub launcher_checking: bool,
     pub launcher_checked: bool,
+    pub dsh_agent_version: Option<String>,
+    pub dsh_agent_latest: Option<String>,
+    pub dsh_agent_release_url: Option<String>,
+    pub dsh_agent_update_available: bool,
+    pub dsh_agent_checking: bool,
+    pub dsh_agent_checked: bool,
     pub ui_port: u16,
 }
 
@@ -309,6 +340,8 @@ impl App {
             distro: Distro::detect(),
             exiting: AtomicBool::new(false),
             launcher: Mutex::new(LauncherState::default()),
+            browser_cookie: Mutex::new(None),
+            dsh_agent: Mutex::new(DshAgentState::default()),
         })
     }
 
@@ -476,6 +509,13 @@ impl App {
             .as_deref()
             .map(|latest| version_gt(latest, installed_version.as_deref().unwrap_or(BUNDLED_VERSION)))
             .unwrap_or(false);
+        let dsh_agent = self.dsh_agent.lock().map(|a| a.clone()).unwrap_or_default();
+        let dsh_agent_version = self.current_dsh_version();
+        let dsh_agent_update_available = dsh_agent
+            .latest
+            .as_deref()
+            .and_then(|latest| dsh_agent_version.as_deref().map(|current| version_gt(latest, current)))
+            .unwrap_or(false);
         let roots = self.cached_roots(&cfg);
         let root = cfg
             .dsh_root
@@ -551,6 +591,12 @@ impl App {
             launcher_asset_name: launcher.asset_name,
             launcher_checking: launcher.checking,
             launcher_checked: launcher.checked,
+            dsh_agent_version,
+            dsh_agent_latest: dsh_agent.latest,
+            dsh_agent_release_url: dsh_agent.release_url,
+            dsh_agent_update_available,
+            dsh_agent_checking: dsh_agent.checking,
+            dsh_agent_checked: dsh_agent.checked,
             ui_port: self.ui_port(),
         }
     }
@@ -801,6 +847,102 @@ impl App {
         Ok(format!(
             "DSH DKN {BUNDLED_VERSION} instalado. Ya aparece en tu lanzador de aplicaciones."
         ))
+    }
+
+    fn current_dsh_root(&self) -> Option<PathBuf> {
+        let cfg = self.config();
+        cfg.dsh_root
+            .clone()
+            .filter(|r| Path::new(r).is_dir())
+            .or_else(|| self.cached_roots(&cfg).into_iter().next())
+            .map(PathBuf::from)
+    }
+
+    fn current_dsh_version(&self) -> Option<String> {
+        let root = self.current_dsh_root()?;
+        let raw = fs::read_to_string(root.join("package.json")).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value.get("version").and_then(|v| v.as_str()).map(str::to_string)
+    }
+
+    pub fn start_dsh_agent_check(self: &Arc<Self>) {
+        let app = self.clone();
+        thread::spawn(move || app.check_dsh_agent_update());
+    }
+
+    pub fn check_dsh_agent_update(&self) {
+        if let Ok(mut state) = self.dsh_agent.lock() {
+            state.checking = true;
+        }
+        let cache_path = self.paths.cache_dir.join("dsh-agent-update.json");
+        if let Ok(raw) = fs::read_to_string(&cache_path) {
+            if let Ok(cache) = serde_json::from_str::<DshAgentCache>(&raw) {
+                if now_unix().saturating_sub(cache.checked_at) < 24 * 60 * 60 {
+                    self.apply_dsh_agent_cache(&cache);
+                    return;
+                }
+            }
+        }
+        match fetch_dsh_agent_release() {
+            Ok(cache) => {
+                let _ = fs::create_dir_all(&self.paths.cache_dir);
+                if let Ok(raw) = serde_json::to_string_pretty(&cache) {
+                    let _ = fs::write(&cache_path, raw);
+                }
+                self.apply_dsh_agent_cache(&cache);
+            }
+            Err(_) => {
+                if let Ok(mut state) = self.dsh_agent.lock() {
+                    state.checking = false;
+                    state.checked = true;
+                }
+            }
+        }
+    }
+
+    fn apply_dsh_agent_cache(&self, cache: &DshAgentCache) {
+        if let Ok(mut state) = self.dsh_agent.lock() {
+            state.latest = Some(cache.version.clone());
+            state.tag = Some(cache.tag.clone());
+            state.release_url = Some(cache.release_url.clone());
+            state.checking = false;
+            state.checked = true;
+        }
+    }
+
+    pub fn open_dsh_release(&self) {
+        if let Ok(state) = self.dsh_agent.lock() {
+            if let Some(url) = &state.release_url {
+                let _ = Command::new("xdg-open").arg(url).spawn();
+            }
+        }
+    }
+
+    pub fn start_dsh_update(self: &Arc<Self>) -> Result<(), String> {
+        let root = self.current_dsh_root().ok_or_else(|| "No hay una compilación local de DeepSeek Harness.".to_string())?;
+        validate_dsh_root(&root)?;
+        let tag = self.dsh_agent.lock().ok().and_then(|state| state.tag.clone())
+            .ok_or_else(|| "No hay una versión nueva de DeepSeek Harness.".to_string())?;
+        {
+            let mut state = self.install.lock().map_err(|_| "Estado bloqueado")?;
+            if state.phase().running() {
+                return Err("Ya hay una operación de DeepSeek Harness en curso.".into());
+            }
+            state.phase = Some(dsh_install::Phase::Checking);
+            state.destination = Some(root.to_string_lossy().to_string());
+            state.message = Some("Preparando la actualización de DeepSeek Harness…".into());
+            state.error = None;
+            state.pgid = None;
+            state.update = true;
+        }
+        if let Some(parent) = self.paths.install_log_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::File::create(&self.paths.install_log_file);
+        self.install_cancel.store(false, Ordering::SeqCst);
+        let app = self.clone();
+        thread::spawn(move || dsh_install::run_update(app, root, tag));
+        Ok(())
     }
 
     pub fn start_launcher_check(self: &Arc<Self>) {
@@ -1250,9 +1392,70 @@ impl App {
         state.url = None;
     }
 
+    pub fn set_browser_cookie(&self, name: &str, value: &str) {
+        if let Ok(mut cookie) = self.browser_cookie.lock() {
+            *cookie = Some(BrowserCookie { name: name.to_string(), value: value.to_string() });
+        }
+    }
+
+    pub fn browser_cookie(&self) -> Option<(String, String)> {
+        self.browser_cookie
+            .lock()
+            .ok()
+            .and_then(|cookie| cookie.as_ref().map(|c| (c.name.clone(), c.value.clone())))
+    }
+
+    pub fn launch_url(&self) -> Option<String> {
+        self.launch.lock().ok().and_then(|state| state.url.clone())
+    }
+
+    fn refresh_browser_cookie_from_launch(&self) -> bool {
+        let Some(url) = self.launch_url() else {
+            return false;
+        };
+        let output = Command::new("curl")
+            .args(["-sS", "-D", "-", "-o", "/dev/null", "--max-time", "5", "--"])
+            .arg(&url)
+            .output();
+        let Ok(output) = output else {
+            return false;
+        };
+        let headers = String::from_utf8_lossy(&output.stdout);
+        for line in headers.lines() {
+            if !line.to_ascii_lowercase().starts_with("set-cookie:") {
+                continue;
+            }
+            let raw = line.split_once(':').map(|(_, value)| value.trim()).unwrap_or("");
+            let pair = raw.split(';').next().unwrap_or("");
+            if let Some((name, value)) = pair.split_once('=') {
+                if name.starts_with("dsh-auth-") {
+                    self.set_browser_cookie(name, value);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn browser_login_url(&self) -> String {
+        format!("http://127.0.0.1:{}/browser-login?t={}", self.ui_port(), self.token)
+    }
+
     pub fn open_in_browser(&self, url: &str) -> Result<(), String> {
+        // El token de lanzamiento de DSH es del proceso que lo imprimió. Si el
+        // webview ya tiene sesión, o el enlace actual permite canjear una cookie,
+        // abrimos un puente local que copia esa cookie al navegador y redirige a
+        // DSH sin reiniciar el servidor.
+        if self.browser_cookie().is_none() {
+            self.refresh_browser_cookie_from_launch();
+        }
+        let target = if self.launch_url().is_some() && self.browser_cookie().is_some() {
+            self.browser_login_url()
+        } else {
+            url.to_string()
+        };
         Command::new("xdg-open")
-            .arg(url)
+            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1435,6 +1638,33 @@ fn file_hash(path: &Path) -> Result<String, String> {
         .next()
         .map(str::to_string)
         .ok_or_else(|| "sha256sum no devolvió un hash.".into())
+}
+
+fn fetch_dsh_agent_release() -> Result<DshAgentCache, String> {
+    let output = Command::new("curl")
+        .args([
+            "-fsSL", "--connect-timeout", "4", "--max-time", "10",
+            "-H", "User-Agent: DSH-DKN",
+            "-H", "Accept: application/vnd.github+json",
+            "https://api.github.com/repos/deepseek-ai/deepseek-harness/releases?per_page=1",
+        ])
+        .output()
+        .map_err(|e| format!("curl falló: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("HTTP falló: {}", tail(&String::from_utf8_lossy(&output.stderr))));
+    }
+    let values: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Respuesta de GitHub inválida: {e}"))?;
+    let release = values.as_array().and_then(|items| items.first()).ok_or("DSH no tiene releases")?;
+    let tag = release.get("tag_name").and_then(|v| v.as_str()).ok_or("release sin tag")?;
+    let release_url = release.get("html_url").and_then(|v| v.as_str()).ok_or("release sin URL")?.to_string();
+    let version = tag.trim_start_matches("dsh-v").to_string();
+    Ok(DshAgentCache {
+        checked_at: now_unix(),
+        version,
+        tag: tag.to_string(),
+        release_url,
+    })
 }
 
 fn fetch_dsh_release() -> Result<LauncherCache, String> {

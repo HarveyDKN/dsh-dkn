@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use webkit2gtk::{
-    DownloadExt, PermissionRequestExt, SettingsExt, WebContextExt, WebView, WebViewExt,
+    CookieManagerExt, DownloadExt, PermissionRequestExt, SettingsExt, WebContextExt, WebView,
+    WebViewExt,
 };
 
 const HEADER_CSS: &str = r#"
@@ -60,6 +61,12 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--check-dsh") {
+        let app = App::new(Mode::Installer);
+        app.check_dsh_agent_update();
+        println!("{}", serde_json::to_string_pretty(&app.status()).unwrap_or_default());
+        return;
+    }
     if args.iter().any(|a| a == "--check-launcher") {
         let app = App::new(Mode::Installer);
         app.check_launcher_update();
@@ -81,6 +88,7 @@ fn main() {
     let mode = detect_mode(&args);
     let app = App::new(mode);
     app.start_launcher_check();
+    app.start_dsh_agent_check();
     let port = match server::start(app.clone()) {
         Ok(port) => port,
         Err(error) => {
@@ -188,6 +196,40 @@ fn run_gui(
     Ok(())
 }
 
+fn capture_browser_cookie(webview: &WebView, app: Arc<App>) {
+    let view = webview.clone();
+    gtk::glib::timeout_add_seconds_local(1, move || {
+        if app.browser_cookie().is_some() {
+            return gtk::glib::ControlFlow::Break;
+        }
+        let Some(url) = app.launch_url() else {
+            return gtk::glib::ControlFlow::Continue;
+        };
+        let base = url.split('?').next().unwrap_or(&url).to_string();
+        let Some(context) = view.context() else {
+            return gtk::glib::ControlFlow::Break;
+        };
+        let Some(manager) = context.cookie_manager() else {
+            return gtk::glib::ControlFlow::Break;
+        };
+        let app_for_cookie = app.clone();
+        manager.cookies(&base, None::<&gtk::gio::Cancellable>, move |result| {
+            if let Ok(cookies) = result {
+                for mut cookie in cookies {
+                    let name = cookie.name().map(|value| value.to_string()).unwrap_or_default();
+                    if name.starts_with("dsh-auth-") {
+                        if let Some(value) = cookie.value() {
+                            app_for_cookie.set_browser_cookie(&name, &value);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
 fn load_css() {
     let provider = gtk::CssProvider::new();
     let _ = provider.load_from_data(HEADER_CSS.as_bytes());
@@ -245,6 +287,7 @@ fn build_window(
         }
     });
     webview.load_uri(&initial);
+    capture_browser_cookie(&webview, app.clone());
 
     if let Some(path) = screenshot {
         schedule_snapshot(&webview, path);

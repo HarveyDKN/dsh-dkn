@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.0] - 2026-12-17
+
+- Chequeo de la última release de DeepSeek Harness (incluye pre-releases) y aviso en el instalador.
+- Actualización del agente: git fetch/checkout de la release, verificación de dependencias, pnpm install, build y verificación de artefactos; rollback al commit anterior si falla.
+- Comandos `--check-dsh` y botones Ver release / Actualizar.
+
+## [1.2.0] - 2026-12-17
+
+- Corregido "Abrir en el navegador": puente local que copia la cookie de sesión del webview y redirige a DSH sin reiniciar el servidor.
+- Preparación para actualizar el agente DSH desde el lanzador.
+
 ## [1.1.0] - 2026-12-17
 
 - Chequeo en segundo plano de la release del lanzador en GitHub.

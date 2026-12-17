@@ -18,6 +18,15 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 > Arriba: el lanzador instalado. La ballenita de DeepSeek en rojo y negro también está disponible como SVG vectorial en [`assets/dsh-dkn.svg`](assets/dsh-dkn.svg).
 
+## Novedades 1.3.0
+
+- Chequeo de la última release del agente DeepSeek Harness, incluidas pre-releases.
+- Aviso de versión local/disponible y botón **Actualizar DeepSeek Harness**.
+- Actualización del agente con `git fetch`/checkout, verificación de dependencias, `pnpm install`,
+  build y verificación de artefactos; rollback al commit anterior si falla.
+- Botón **Ver release** y `--check-dsh` sin interfaz.
+- Botón **Abrir en el navegador** corregido mediante puente de cookie de sesión.
+
 ## Novedades 1.1.0
 
 - Chequeo de la release de DSH DKN en GitHub al arrancar, cacheado 24 h.
@@ -37,11 +46,11 @@ El AppImage se publica en [Releases](https://github.com/HarveyDKN/dsh-dkn/releas
 
 ## Uso rápido
 
-Descarga `DSH-DKN-1.1.0-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
+Descarga `DSH-DKN-1.3.0-x86_64.AppImage` desde [Releases](https://github.com/HarveyDKN/dsh-dkn/releases), o compílalo con las instrucciones de más abajo.
 
 ```bash
-chmod +x dist/DSH-DKN-1.1.0-x86_64.AppImage
-./dist/DSH-DKN-1.1.0-x86_64.AppImage
+chmod +x dist/DSH-DKN-1.3.0-x86_64.AppImage
+./dist/DSH-DKN-1.3.0-x86_64.AppImage
 ```
 
 ![Instalador de DSH DKN](assets/screenshots/installer.png)
@@ -185,7 +194,7 @@ cargo run --release -- --launcher        # lanzador sin instalar
 cargo run --release -- --installer       # instalador sin instalar
 cargo run --release -- --serve-only      # sirve la UI y no abre ventana
 cargo run --release -- --selftest        # hasta 22 comprobaciones en un directorio temporal
-./dist/DSH-DKN-1.1.0-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
+./dist/DSH-DKN-1.3.0-x86_64.AppImage --appimage-extract-and-run   # si no quieres FUSE
 ```
 
 ## Estructura
