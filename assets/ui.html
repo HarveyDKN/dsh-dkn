@@ -250,6 +250,8 @@
   }
   pre.log[hidden] { display: none; }
   .muted { color: var(--muted); }
+  .card[data-goto] { cursor: pointer; transition: transform .16s ease, border-color .16s ease, background .16s ease; }
+  .card[data-goto]:hover, .card[data-goto]:focus-visible { border-color: rgba(255, 122, 69, 0.55); background: linear-gradient(180deg, rgba(255,122,69,.06), rgba(255,255,255,.02)); transform: translateY(-2px); outline: none; }
 
   footer {
     max-width: 1120px; margin: 0 auto; padding: 0 40px 34px;
@@ -328,22 +330,22 @@
       </div>
 
       <div class="grid">
-        <div class="card">
+        <div class="card" data-goto="dsh-card" tabindex="0" role="button" title="Ir al instalador">
           <span class="k">Compilación local</span>
           <span class="v mono" id="card-root" title="">Detectando…</span>
           <span class="meta" id="card-root-meta">—</span>
         </div>
-        <div class="card">
+        <div class="card" data-goto="deps-card" tabindex="0" role="button" title="Ir a dependencias del instalador">
           <span class="k">Node.js</span>
           <span class="v" id="card-node"><span class="dot"></span>Comprobando…</span>
           <span class="meta" id="card-node-path">—</span>
         </div>
-        <div class="card">
+        <div class="card" data-goto="installer-card" tabindex="0" role="button" title="Ir al instalador">
           <span class="k">Aplicación de escritorio</span>
           <span class="v" id="card-install"><span class="dot"></span>Comprobando…</span>
           <span class="meta" id="card-install-meta">—</span>
         </div>
-        <div class="card">
+        <div class="card" data-goto="dsh-data-card" tabindex="0" role="button" title="Ir a sesiones y espacios">
           <span class="k">Sesiones y espacios</span>
           <span class="v mono" id="card-data">—</span>
           <span class="meta" id="card-data-meta">Se conservan entre inicios</span>
@@ -370,7 +372,7 @@
       </div>
 
       <div class="installer-stack">
-        <div class="card status-card">
+        <div class="card status-card" id="installer-card">
           <div class="status-main">
             <span class="k">Estado en este equipo</span>
             <span class="big-status" id="installer-status"><span class="dot"></span>Comprobando…</span>
@@ -454,7 +456,7 @@
           <p class="hint" id="dsh-home-status">—</p>
         </div>
 
-        <div class="card">
+        <div class="card" id="deps-card">
           <div class="card-head">
             <span class="k">Sistema y dependencias</span>
             <span class="pill" id="distro-pill">Detectando…</span>
@@ -1304,6 +1306,18 @@
         }
       })
       .catch(() => refresh());
+  });
+
+  document.querySelectorAll("#view-launcher .card[data-goto]").forEach((card) => {
+    const go = () => {
+      setView("installer");
+      const target = document.getElementById(card.dataset.goto);
+      if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+    };
+    card.addEventListener("click", go);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); }
+    });
   });
 
   setView(state.view);

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.4.3] - 2026-12-17
+
+- Las tarjetas del lanzador (actualización, compilación, Node.js y sesiones) ahora abren el instalador en la sección correspondiente.
+
 ## [1.4.2] - 2026-12-17
 
 - Release de prueba de detección de actualizaciones.
