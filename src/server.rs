@@ -308,24 +308,8 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
     }
 
     if is_post && path == "/api/open-browser" {
-        let body = read_json(&mut req);
-        let target = body
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| app.status().launch.url);
-        let Some(target) = target else {
-            return api_error(
-                req,
-                400,
-                "Todavía no hay una URL de DeepSeek Harness.".into(),
-            );
-        };
-        if !(target.starts_with("http://127.0.0.1:") || target.starts_with("http://localhost:")) {
-            return api_error(req, 400, "Sólo se pueden abrir direcciones locales.".into());
-        }
-        return match app.open_in_browser(&target) {
-            Ok(()) => api_ok(req, app, "Abriendo en el navegador…".into()),
+        return match app.open_in_browser_or_start() {
+            Ok(()) => api_ok(req, app, "Iniciando DeepSeek Harness y abriendo el navegador…".into()),
             Err(error) => api_error(req, 400, error),
         };
     }

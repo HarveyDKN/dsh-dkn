@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.0] - 2026-12-17
+
+- "Abrir en el navegador" ahora inicia DeepSeek Harness si estaba apagado, espera la URL y abre el navegador.
+- El botón de la barra de título usa el mismo flujo.
+
 ## [1.3.0] - 2026-12-17
 
 - Chequeo de la última release de DeepSeek Harness (incluye pre-releases) y aviso en el instalador.

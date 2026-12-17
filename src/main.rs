@@ -408,11 +408,8 @@ fn build_header(app: &Arc<App>, webview: &WebView) -> gtk::HeaderBar {
 
     let browser = icon_button("web-browser", "Abrir en el navegador");
     let browser_app = app.clone();
-    let browser_view = webview.clone();
     browser.connect_clicked(move |_| {
-        if let Some(uri) = browser_view.uri() {
-            let _ = browser_app.open_in_browser(&uri);
-        }
+        let _ = browser_app.open_in_browser_or_start();
     });
     header.pack_end(&browser);
 

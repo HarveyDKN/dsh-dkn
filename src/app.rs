@@ -1441,6 +1441,37 @@ impl App {
         format!("http://127.0.0.1:{}/browser-login?t={}", self.ui_port(), self.token)
     }
 
+    pub fn launch_error(&self) -> Option<String> {
+        self.launch.lock().ok().and_then(|state| {
+            if state.phase() == Phase::Failed { state.error.clone() } else { None }
+        })
+    }
+
+    pub fn open_in_browser_or_start(self: &Arc<Self>) -> Result<(), String> {
+        if let Some(url) = self.launch_url() {
+            return self.open_in_browser(&url);
+        }
+        match self.start_launch(None) {
+            Ok(()) => {}
+            Err(error) if error.contains("ya se está iniciando") => {}
+            Err(error) => return Err(error),
+        }
+        let app = self.clone();
+        thread::spawn(move || {
+            for _ in 0..240 {
+                if let Some(url) = app.launch_url() {
+                    let _ = app.open_in_browser(&url);
+                    return;
+                }
+                if app.launch_error().is_some() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
+        Ok(())
+    }
+
     pub fn open_in_browser(&self, url: &str) -> Result<(), String> {
         // El token de lanzamiento de DSH es del proceso que lo imprimió. Si el
         // webview ya tiene sesión, o el enlace actual permite canjear una cookie,
