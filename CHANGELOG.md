@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.4] - 2026-12-17
+
+- La seccion de dependencias lee `engines.node` y `packageManager` de la release objetivo de DeepSeek Harness en lugar de usar una lista fija para Node/pnpm.
+- Muestra el requisito real de Node antes de actualizar; con la release 0.3.0-rc.4, Node 24.22.2 aparece como incompatible (`^24.22.3 || >=26.13.1`).
+
 ## [1.4.3] - 2026-12-17
 
 - Las tarjetas del lanzador (actualización, compilación, Node.js y sesiones) ahora abren el instalador en la sección correspondiente.

@@ -23,7 +23,6 @@ pub const APP_NAME: &str = "DSH DKN";
 pub const APP_SLUG: &str = "dsh-dkn";
 pub const BUNDLED_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Versión mínima de Node.js que exige el motor de DeepSeek Harness.
-pub const MIN_NODE: (u32, u32, u32) = (24, 9, 0);
 pub const ICON_SVG: &str = include_str!("../assets/dsh-dkn.svg");
 pub const ICON_PNG: &[u8] = include_bytes!("../assets/dsh-dkn-256.png");
 pub const UI_HTML: &str = include_str!("../assets/ui.html");
@@ -209,6 +208,8 @@ struct DshAgentState {
     latest: Option<String>,
     tag: Option<String>,
     release_url: Option<String>,
+    node_requirement: Option<String>,
+    package_manager: Option<String>,
     checking: bool,
     checked: bool,
 }
@@ -219,6 +220,10 @@ struct DshAgentCache {
     version: String,
     tag: String,
     release_url: String,
+    #[serde(default)]
+    node_requirement: Option<String>,
+    #[serde(default)]
+    package_manager: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -478,7 +483,10 @@ impl App {
         if let Ok(mut guard) = self.node_cache.lock() {
             *guard = Some(node.clone());
         }
-        let status = system::build(&self.distro, &node, &self.paths.home);
+        let requirement = self
+            .target_node_requirement()
+            .unwrap_or_else(|| ">=24.9.0".to_string());
+        let status = system::build(&self.distro, &node, &self.paths.home, &requirement);
         if let Ok(mut guard) = self.system_cache.lock() {
             *guard = Some((Instant::now(), status.clone()));
         }
@@ -694,6 +702,21 @@ impl App {
         unique
     }
 
+    pub fn target_node_requirement(&self) -> Option<String> {
+        self.dsh_agent
+            .lock()
+            .ok()
+            .and_then(|state| state.node_requirement.clone())
+            .or_else(|| self.current_dsh_node_requirement())
+    }
+
+    fn current_dsh_node_requirement(&self) -> Option<String> {
+        let root = self.current_dsh_root()?;
+        let raw = fs::read_to_string(root.join("package.json")).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value.get("engines")?.get("node")?.as_str().map(str::to_string)
+    }
+
     pub fn find_node(&self, cfg: &Config) -> NodeStatus {
         let mut best: Option<(u32, u32, u32, PathBuf, String)> = None;
         for candidate in self.node_candidates(cfg) {
@@ -717,14 +740,17 @@ impl App {
                 best = Some((parsed.0, parsed.1, parsed.2, candidate, version));
             }
         }
+        let requirement = self
+            .target_node_requirement()
+            .unwrap_or_else(|| ">=24.9.0".to_string());
         match best {
-            Some((major, minor, patch, path, version)) => {
-                let ok = (major, minor, patch) >= MIN_NODE;
+            Some((_major, _minor, _patch, path, version)) => {
+                let ok = node_satisfies(&version, &requirement);
                 let message = if ok {
-                    format!("Node.js {version} listo.")
+                    format!("Node.js {version} cumple {requirement}.")
                 } else {
                     format!(
-                        "Node.js {version} es demasiado antiguo: DeepSeek Harness necesita 24.9 o superior."
+                        "Node.js {version} no cumple el requisito {requirement} de DeepSeek Harness."
                     )
                 };
                 NodeStatus {
@@ -738,7 +764,7 @@ impl App {
                 path: None,
                 version: None,
                 ok: false,
-                message: "No se encontró Node.js. Instala Node.js 24.9 o superior.".into(),
+                message: format!("No se encontró Node.js. DeepSeek Harness requiere {requirement}."),
             },
         }
     }
@@ -900,6 +926,8 @@ impl App {
             state.latest = Some(cache.version.clone());
             state.tag = Some(cache.tag.clone());
             state.release_url = Some(cache.release_url.clone());
+            state.node_requirement = cache.node_requirement.clone();
+            state.package_manager = cache.package_manager.clone();
             state.checking = false;
             state.checked = true;
         }
@@ -1661,6 +1689,33 @@ fn file_hash(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "sha256sum no devolvió un hash.".into())
 }
 
+fn fetch_package_manifest(tag: &str) -> Result<serde_json::Value, String> {
+    let url = format!(
+        "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/{tag}/package.json"
+    );
+    let output = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "4", "--max-time", "10"])
+        .arg(url)
+        .output()
+        .map_err(|e| format!("curl falló: {e}"))?;
+    if !output.status.success() {
+        return Err("No se pudo leer package.json de la release".into());
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("package.json inválido: {e}"))
+}
+
+fn node_satisfies(version: &str, requirement: &str) -> bool {
+    let Ok(version) = semver::Version::parse(version.trim_start_matches('v')) else {
+        return false;
+    };
+    requirement.split("||").any(|part| {
+        semver::VersionReq::parse(part.trim())
+            .map(|req| req.matches(&version))
+            .unwrap_or(false)
+    })
+}
+
 fn fetch_dsh_agent_release() -> Result<DshAgentCache, String> {
     let output = Command::new("curl")
         .args([
@@ -1680,11 +1735,19 @@ fn fetch_dsh_agent_release() -> Result<DshAgentCache, String> {
     let tag = release.get("tag_name").and_then(|v| v.as_str()).ok_or("release sin tag")?;
     let release_url = release.get("html_url").and_then(|v| v.as_str()).ok_or("release sin URL")?.to_string();
     let version = tag.trim_start_matches("dsh-v").to_string();
+    let mut node_requirement = None;
+    let mut package_manager = None;
+    if let Ok(package) = fetch_package_manifest(tag) {
+        node_requirement = package.get("engines").and_then(|v| v.get("node")).and_then(|v| v.as_str()).map(str::to_string);
+        package_manager = package.get("packageManager").and_then(|v| v.as_str()).map(str::to_string);
+    }
     Ok(DshAgentCache {
         checked_at: now_unix(),
         version,
         tag: tag.to_string(),
         release_url,
+        node_requirement,
+        package_manager,
     })
 }
 

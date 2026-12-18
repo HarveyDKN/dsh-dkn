@@ -323,7 +323,7 @@ pub struct SystemStatus {
     pub system_command: Option<String>,
 }
 
-pub fn build(distro: &Distro, node: &NodeStatus, home: &Path) -> SystemStatus {
+pub fn build(distro: &Distro, node: &NodeStatus, home: &Path, node_requirement: &str) -> SystemStatus {
     let webkit = check_webkit();
     let git = find_bin("git");
     let curl = find_bin("curl");
@@ -359,7 +359,7 @@ pub fn build(distro: &Distro, node: &NodeStatus, home: &Path) -> SystemStatus {
     let dependencies = vec![
         Dependency {
             id: "node".into(),
-            label: "Node.js 24.9 o superior".into(),
+            label: format!("Node.js {node_requirement}"),
             ok: node.ok,
             detail: node_detail,
             command: if node.ok { None } else { distro.node_command() },
