@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.6] - 2026-12-17
+
+- La verificacion de dependencias usa exclusivamente el package.json del DeepSeek Harness compilado localmente; no la release remota pendiente.
+- La release nueva solo se comprueba despues de descargarla, compilarla y validar la compilacion.
+
 ## [1.4.5] - 2026-12-17
 
 - El intento de actualizacion bloquea "Iniciar/Abrir DeepSeek" si faltan dependencias de la version objetivo.

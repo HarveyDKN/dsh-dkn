@@ -243,6 +243,7 @@ pub fn run_update(app: Arc<App>, root: PathBuf, tag: String) {
     let cancelled = app.install_cancel.load(Ordering::SeqCst);
     let blocked = app.install.lock().map(|state| state.blocked).unwrap_or(false);
     let phase = match (&result, cancelled) {
+        (Ok(_), _) if blocked => Phase::NeedsDependencies,
         (Ok(_), _) => Phase::Ready,
         (Err(_), true) => Phase::Cancelled,
         (Err(_), false) if blocked => Phase::NeedsDependencies,
@@ -252,7 +253,7 @@ pub fn run_update(app: Arc<App>, root: PathBuf, tag: String) {
         state.phase = Some(phase);
         state.pgid = None;
         state.update = true;
-        state.blocked = blocked && !matches!(result, Ok(_));
+        state.blocked = blocked;
         match &result {
             Ok(message) => {
                 state.message = Some(message.clone());
@@ -274,25 +275,6 @@ fn update_inner(app: &Arc<App>, root: &Path, tag: &str) -> Result<String, String
     let log = Arc::new(Log::open(&app.paths.install_log_file)?);
     log.line("DSH DKN · actualización de DeepSeek Harness");
     log.line(format!("Objetivo: {tag}"));
-    let status = app.system_status(true);
-    let missing: Vec<String> = status
-        .dependencies
-        .iter()
-        .filter(|dependency| !dependency.ok)
-        .map(|dependency| dependency.label.clone())
-        .collect();
-    if !missing.is_empty() {
-        let message = format!(
-            "Faltan dependencias para DeepSeek Harness {tag}: {}. Actualízalas desde el instalador y vuelve a intentar.",
-            missing.join(", ")
-        );
-        if let Ok(mut state) = app.install.lock() {
-            state.blocked = true;
-            state.message = Some(message.clone());
-        }
-        log.line(&message);
-        return Err(message);
-    }
     if app.install_cancel.load(Ordering::SeqCst) {
         return Err("Actualización cancelada.".into());
     }
@@ -341,6 +323,28 @@ fn update_checkout_and_build(
         return Err("La compilación terminó pero falta apps/web/dist.".into());
     }
     app.set_dsh_root(root);
+    let status = app.system_status(true);
+    let missing: Vec<String> = status
+        .dependencies
+        .iter()
+        .filter(|dependency| !dependency.ok)
+        .map(|dependency| dependency.label.clone())
+        .collect();
+    if !missing.is_empty() {
+        let message = format!(
+            "DeepSeek Harness {tag} ya está compilado, pero faltan dependencias: {}. Actualízalas en el instalador.",
+            missing.join(", ")
+        );
+        if let Ok(mut state) = app.install.lock() {
+            state.blocked = true;
+            state.message = Some(message.clone());
+        }
+        log.line(&message);
+        return Ok(message);
+    }
+    if let Ok(mut state) = app.install.lock() {
+        state.blocked = false;
+    }
     let message = format!("DeepSeek Harness actualizado a {tag}. Reinicia el servidor para usar la nueva versión.");
     log.line(&message);
     Ok(message)

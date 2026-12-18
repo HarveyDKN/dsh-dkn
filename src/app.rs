@@ -209,8 +209,6 @@ struct DshAgentState {
     latest: Option<String>,
     tag: Option<String>,
     release_url: Option<String>,
-    node_requirement: Option<String>,
-    package_manager: Option<String>,
     checking: bool,
     checked: bool,
 }
@@ -221,10 +219,6 @@ struct DshAgentCache {
     version: String,
     tag: String,
     release_url: String,
-    #[serde(default)]
-    node_requirement: Option<String>,
-    #[serde(default)]
-    package_manager: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -488,9 +482,9 @@ impl App {
             *guard = Some(node.clone());
         }
         let requirement = self
-            .target_node_requirement()
+            .current_dsh_node_requirement()
             .unwrap_or_else(|| ">=24.9.0".to_string());
-        let package_manager = self.target_package_manager();
+        let package_manager = self.current_package_manager();
         let status = system::build(
             &self.distro,
             &node,
@@ -718,8 +712,19 @@ impl App {
     }
 
     pub fn open_block_reason(&self) -> Option<String> {
-        let blocked = self.install.lock().map(|state| state.blocked).unwrap_or(false);
-        if !blocked {
+        // Solo se miran los requisitos de la compilación local que ya existe.
+        // Una release remota que aun no se ha descargado/compilado no bloquea nada.
+        let Some(root) = self.current_dsh_root() else {
+            self.open_blocked.store(false, Ordering::SeqCst);
+            return None;
+        };
+        if validate_dsh_root(&root).is_err() {
+            self.open_blocked.store(false, Ordering::SeqCst);
+            return None;
+        }
+        let compiled = root.join("node_modules/tsx/package.json").is_file()
+            && root.join("apps/web/dist/index.html").is_file();
+        if !compiled {
             self.open_blocked.store(false, Ordering::SeqCst);
             return None;
         }
@@ -736,10 +741,7 @@ impl App {
                 state.blocked = false;
                 if state.phase() == dsh_install::Phase::NeedsDependencies {
                     state.phase = Some(dsh_install::Phase::Idle);
-                    state.message = Some(
-                        "Dependencias actualizadas. Pulsa «Actualizar DeepSeek Harness» de nuevo."
-                            .into(),
-                    );
+                    state.message = Some("Dependencias actualizadas.".into());
                 }
             }
             None
@@ -753,22 +755,14 @@ impl App {
         self.open_blocked.load(Ordering::SeqCst)
     }
 
-    pub fn target_package_manager(&self) -> Option<String> {
-        self.dsh_agent
-            .lock()
-            .ok()
-            .and_then(|state| state.package_manager.clone())
+    pub fn current_package_manager(&self) -> Option<String> {
+        let root = self.current_dsh_root()?;
+        let raw = fs::read_to_string(root.join("package.json")).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value.get("packageManager").and_then(|v| v.as_str()).map(str::to_string)
     }
 
-    pub fn target_node_requirement(&self) -> Option<String> {
-        self.dsh_agent
-            .lock()
-            .ok()
-            .and_then(|state| state.node_requirement.clone())
-            .or_else(|| self.current_dsh_node_requirement())
-    }
-
-    fn current_dsh_node_requirement(&self) -> Option<String> {
+    pub fn current_dsh_node_requirement(&self) -> Option<String> {
         let root = self.current_dsh_root()?;
         let raw = fs::read_to_string(root.join("package.json")).ok()?;
         let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
@@ -799,7 +793,7 @@ impl App {
             }
         }
         let requirement = self
-            .target_node_requirement()
+            .current_dsh_node_requirement()
             .unwrap_or_else(|| ">=24.9.0".to_string());
         match best {
             Some((_major, _minor, _patch, path, version)) => {
@@ -984,8 +978,6 @@ impl App {
             state.latest = Some(cache.version.clone());
             state.tag = Some(cache.tag.clone());
             state.release_url = Some(cache.release_url.clone());
-            state.node_requirement = cache.node_requirement.clone();
-            state.package_manager = cache.package_manager.clone();
             state.checking = false;
             state.checked = true;
         }
@@ -1757,22 +1749,6 @@ fn file_hash(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "sha256sum no devolvió un hash.".into())
 }
 
-fn fetch_package_manifest(tag: &str) -> Result<serde_json::Value, String> {
-    let url = format!(
-        "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/{tag}/package.json"
-    );
-    let output = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "4", "--max-time", "10"])
-        .arg(url)
-        .output()
-        .map_err(|e| format!("curl falló: {e}"))?;
-    if !output.status.success() {
-        return Err("No se pudo leer package.json de la release".into());
-    }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("package.json inválido: {e}"))
-}
-
 fn node_satisfies(version: &str, requirement: &str) -> bool {
     let Ok(version) = semver::Version::parse(version.trim_start_matches('v')) else {
         return false;
@@ -1803,19 +1779,11 @@ fn fetch_dsh_agent_release() -> Result<DshAgentCache, String> {
     let tag = release.get("tag_name").and_then(|v| v.as_str()).ok_or("release sin tag")?;
     let release_url = release.get("html_url").and_then(|v| v.as_str()).ok_or("release sin URL")?.to_string();
     let version = tag.trim_start_matches("dsh-v").to_string();
-    let mut node_requirement = None;
-    let mut package_manager = None;
-    if let Ok(package) = fetch_package_manifest(tag) {
-        node_requirement = package.get("engines").and_then(|v| v.get("node")).and_then(|v| v.as_str()).map(str::to_string);
-        package_manager = package.get("packageManager").and_then(|v| v.as_str()).map(str::to_string);
-    }
     Ok(DshAgentCache {
         checked_at: now_unix(),
         version,
         tag: tag.to_string(),
         release_url,
-        node_requirement,
-        package_manager,
     })
 }
 
