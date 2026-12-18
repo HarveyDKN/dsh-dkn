@@ -503,7 +503,6 @@
     rootEdited: false,
     logOpen: false,
     failures: 0,
-    depCommands: {},
     lastInstallPhase: null,
     homeEdited: false,
   };
@@ -674,7 +673,6 @@
     if (els.depList.dataset.signature !== signature) {
       els.depList.dataset.signature = signature;
       els.depList.textContent = "";
-      state.depCommands = {};
       for (const dep of deps) {
         const row = document.createElement("div");
         row.className = "dep" + (dep.ok ? "" : " missing");
@@ -692,38 +690,19 @@
         info.append(name, detail);
         main.append(dot, info);
         row.append(main);
-        if (!dep.ok && dep.command) {
-          state.depCommands[dep.id] = dep.command;
-          const actions = document.createElement("div");
-          actions.className = "dep-actions";
-          const code = document.createElement("code");
-          code.className = "cmd";
-          code.textContent = dep.command;
-          const run = document.createElement("button");
-          run.type = "button";
-          run.className = "btn small ghost";
-          run.dataset.runDependency = dep.id;
-          run.textContent = "Ejecutar comando en la terminal";
-          const copy = document.createElement("button");
-          copy.type = "button";
-          copy.className = "btn small ghost";
-          copy.dataset.copyDependency = dep.id;
-          copy.textContent = "Copiar";
-          actions.append(code, run, copy);
-          row.append(actions);
-        }
         els.depList.append(row);
       }
     }
-    const systemMissing = deps.some(
-      (dep) => ["webkit", "git", "curl", "build"].includes(dep.id) && !dep.ok
-    );
-    els.installSystemBtn.hidden = !systemMissing;
-    els.installSystemBtn.disabled = state.busy || !systemData.system_command;
+    const missing = deps.filter((dep) => !dep.ok);
+    els.installSystemBtn.hidden = missing.length === 0;
+    els.installSystemBtn.textContent = missing.length > 1
+      ? "Actualizar todo"
+      : (missing.length === 1 ? "Actualizar " + missing[0].label.split(" ")[0] : "Actualizar todo");
+    els.installSystemBtn.disabled = state.busy || missing.length === 0;
     els.depsHint.className = systemData.family === "unknown" ? "hint bad" : "hint";
     els.depsHint.textContent = systemData.family === "unknown"
-      ? "No se reconoció tu distribución. Instala manualmente las dependencias que falten con su comando."
-      : "Los comandos con sudo se abren en una terminal y piden tu contraseña. DSH DKN actualiza el estado automáticamente al terminar.";
+      ? "No se reconoció tu distribución; revisa los requisitos pendientes."
+      : "El launcher abre una terminal para instalar lo que falte; si se pide sudo, te pedirá la contraseña. El estado se actualiza solo.";
   }
 
   function renderDshInstall() {
@@ -732,17 +711,20 @@
     const install = s.dsh_install || { phase: "idle" };
     const updating = !!install.update;
     const running = ["checking", "waiting-dependencies", "cloning", "installing", "building"].includes(install.phase);
-    els.dshStatePill.textContent = running ? (updating ? "Actualizando…" : "Instalando…") : (s.dsh_root_valid ? "Compilación lista" : "No encontrada");
+    const needsDependencies = install.phase === "needs-dependencies";
+    els.dshStatePill.textContent = needsDependencies
+      ? "Dependencias pendientes"
+      : (running ? (updating ? "Actualizando…" : "Instalando…") : (s.dsh_root_valid ? "Compilación lista" : "No encontrada"));
     els.dshInstallBox.hidden = s.dsh_root_valid && !running;
     els.installDshBtn.disabled = state.busy || running;
     els.installDshBtn.classList.toggle("busy", running);
     els.cancelDshBtn.hidden = !running;
     els.installDshLabel.textContent = running ? (updating ? "Actualizando…" : "Instalando…") : "Instalar DeepSeek Harness";
-    const showProgress = running || install.phase === "failed" || install.phase === "cancelled";
+    const showProgress = running || install.phase === "failed" || install.phase === "cancelled" || needsDependencies;
     els.dshInstallProgress.hidden = !showProgress;
     els.dshInstallLog.hidden = !showProgress;
     if (showProgress) {
-      const bad = !!install.error;
+      const bad = !!install.error || needsDependencies;
       els.dshInstallProgress.className = "install-progress " + (bad ? "bad" : (running ? "" : "ok"));
       els.dshInstallDot.className = "dot " + (bad ? "bad" : (running ? "warn" : "ok"));
       els.dshInstallMessage.textContent = bad ? install.error : (install.message || "—");
@@ -787,8 +769,13 @@
     const launch = s.launch || {};
     const starting = launch.phase === "starting";
     const ready = launch.phase === "ready" && !!launch.url;
+    const blocked = !!s.dsh_open_blocked;
 
-    if (ready) {
+    if (blocked) {
+      els.launchLabel.textContent = "Dependencias pendientes";
+      els.launchStatus.className = "launch-status bad";
+      els.launchStatus.textContent = (s.dsh_open_block_reason || "Faltan dependencias.") + ". Actualízalas en el instalador.";
+    } else if (ready) {
       els.launchLabel.textContent = state.pendingLaunch ? "Abriendo…" : "Abrir DeepSeek Harness";
       els.launchStatus.className = "launch-status ok";
       els.launchStatus.textContent = "Servidor activo en 127.0.0.1:" + (new URL(launch.url)).port + ". La ventana abrirá la interfaz.";
@@ -811,7 +798,8 @@
         ? "Listo para iniciar."
         : "No se encontró DeepSeek Harness. Instálalo desde el instalador.";
     }
-    els.launchBtn.disabled = starting || state.busy || !s.dsh_root_valid;
+    els.launchBtn.disabled = blocked || starting || state.busy || !s.dsh_root_valid;
+    els.openBrowser.disabled = blocked || state.busy || !s.dsh_root_valid;
     els.launchInstallBtn.hidden = s.dsh_root_valid || starting || ready;
     els.launchBtn.classList.toggle("busy", starting || (state.busy && state.pendingLaunch));
     els.stopBtn.hidden = !(starting || ready);
@@ -934,12 +922,14 @@
     const s = state.status;
     if (!s) return;
     const starting = s.launch && s.launch.phase === "starting";
+    const blocked = !!s.dsh_open_blocked;
     els.installBtn.disabled = state.busy || (!s.dsh_root_valid && !s.launcher_update_available);
     els.installBtn.classList.toggle("busy", state.busy);
     els.detectBtn.disabled = state.busy;
     els.uninstallBtn.disabled = state.busy || !s.installed;
     els.openAppBtn.disabled = state.busy || !s.installed;
-    els.launchBtn.disabled = state.busy || starting || !s.dsh_root_valid;
+    els.launchBtn.disabled = blocked || state.busy || starting || !s.dsh_root_valid;
+    els.openBrowser.disabled = blocked || state.busy || !s.dsh_root_valid;
     els.stopBtn.disabled = state.busy;
     els.launchBtn.classList.toggle("busy", starting || (state.busy && state.pendingLaunch));
     const install = s.dsh_install || {};
@@ -947,7 +937,8 @@
     els.installDshBtn.disabled = state.busy || installing;
     els.installDshBtn.classList.toggle("busy", installing);
     els.cancelDshBtn.hidden = !installing;
-    els.installSystemBtn.disabled = state.busy || !(s.system && s.system.system_command);
+    const missingDeps = (s.system && s.system.dependencies || []).filter((dep) => !dep.ok);
+    els.installSystemBtn.disabled = state.busy || missingDeps.length === 0;
     els.refreshDepsBtn.disabled = state.busy;
     els.saveDshHomeBtn.disabled = state.busy;
     els.openDshHomeBtn.disabled = state.busy;
@@ -1135,22 +1126,7 @@
     }
   }
 
-  async function copyDependencyCommand(id) {
-    const text = state.depCommands[id];
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      toast("Comando copiado.", "success");
-    } catch (error) {
-      const area = document.createElement("textarea");
-      area.value = text;
-      document.body.appendChild(area);
-      area.select();
-      try { document.execCommand("copy"); toast("Comando copiado.", "success"); }
-      catch (fallback) { toast("No se pudo copiar el comando.", "error"); }
-      document.body.removeChild(area);
-    }
-  }
+
 
   async function refreshDependencies() {
     els.refreshDepsBtn.disabled = true;
@@ -1261,22 +1237,11 @@
   els.cancelDshBtn.addEventListener("click", cancelDshInstall);
   els.saveDshHomeBtn.addEventListener("click", saveDshHome);
   els.openDshHomeBtn.addEventListener("click", openDshHome);
-  els.installSystemBtn.addEventListener("click", () => runDependency("system-all"));
+  els.installSystemBtn.addEventListener("click", () => runDependency("all"));
   els.refreshDepsBtn.addEventListener("click", refreshDependencies);
   els.launchInstallBtn.addEventListener("click", () => {
     setView("installer");
     document.getElementById("dsh-card").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  els.depList.addEventListener("click", (event) => {
-    const run = event.target.closest("[data-run-dependency]");
-    if (run) {
-      runDependency(run.dataset.runDependency);
-      return;
-    }
-    const copy = event.target.closest("[data-copy-dependency]");
-    if (copy) {
-      copyDependencyCommand(copy.dataset.copyDependency);
-    }
   });
   els.rootInput.addEventListener("input", () => {
     state.rootEdited = true;

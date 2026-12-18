@@ -172,7 +172,39 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
             .unwrap_or_default()
             .to_string();
         let status = app.system_status(true);
-        let (command, label) = if id == "system-all" {
+        let (command, label) = if id == "all" {
+            let missing: Vec<_> = status
+                .dependencies
+                .iter()
+                .filter(|dependency| !dependency.ok)
+                .collect();
+            if missing.is_empty() {
+                return api_ok(req, app, "Todas las dependencias están listas.".into());
+            }
+            let mut commands: Vec<String> = Vec::new();
+            let system_missing = missing
+                .iter()
+                .any(|dependency| ["webkit", "git", "curl", "build"].contains(&dependency.id.as_str()));
+            if system_missing {
+                if let Some(command) = status.system_command.clone() {
+                    commands.push(command);
+                }
+            }
+            for dependency in &missing {
+                if ["webkit", "git", "curl", "build"].contains(&dependency.id.as_str()) {
+                    continue;
+                }
+                if let Some(command) = dependency.command.clone() {
+                    if !commands.contains(&command) {
+                        commands.push(command);
+                    }
+                }
+            }
+            (
+                if commands.is_empty() { None } else { Some(commands.join("\n\n")) },
+                "dependencias pendientes".to_string(),
+            )
+        } else if id == "system-all" {
             (
                 status.system_command.clone(),
                 "dependencias del sistema".to_string(),
@@ -208,13 +240,13 @@ fn handle(app: &Arc<App>, mut req: Request) -> std::io::Result<()> {
                 req,
                 app,
                 format!(
-                    "Comando de {label} abierto en {terminal}. Cuando termine, pulsa «Recomprobar»."
+                    "El launcher abrió {terminal} para instalar {label}. Cuando termine, el estado se actualiza solo."
                 ),
             ),
             Err(error) => api_error(
                 req,
                 400,
-                format!("{error}\n\nEjecuta el comando manualmente:\n{command}"),
+                format!("No se pudo abrir la terminal para instalar {label}: {error}"),
             ),
         };
     }

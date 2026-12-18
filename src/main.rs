@@ -413,6 +413,19 @@ fn build_header(app: &Arc<App>, webview: &WebView) -> gtk::HeaderBar {
     });
     header.pack_end(&browser);
 
+    let header_browser = browser.clone();
+    let header_app = app.clone();
+    gtk::glib::timeout_add_seconds_local(2, move || {
+        let blocked = header_app.open_blocked_cached();
+        header_browser.set_sensitive(!blocked);
+        header_browser.set_tooltip_text(Some(if blocked {
+            "Dependencias pendientes: actualiza en el instalador"
+        } else {
+            "Abrir en el navegador"
+        }));
+        gtk::glib::ControlFlow::Continue
+    });
+
     header
 }
 

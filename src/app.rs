@@ -196,6 +196,7 @@ pub struct App {
     system_cache: Mutex<Option<(Instant, SystemStatus)>>,
     pub install: Mutex<InstallState>,
     pub install_cancel: AtomicBool,
+    pub open_blocked: AtomicBool,
     pub distro: Distro,
     pub exiting: AtomicBool,
     launcher: Mutex<LauncherState>,
@@ -319,6 +320,8 @@ pub struct Status {
     pub dsh_agent_update_available: bool,
     pub dsh_agent_checking: bool,
     pub dsh_agent_checked: bool,
+    pub dsh_open_blocked: bool,
+    pub dsh_open_block_reason: Option<String>,
     pub ui_port: u16,
 }
 
@@ -342,6 +345,7 @@ impl App {
             system_cache: Mutex::new(None),
             install: Mutex::new(InstallState::default()),
             install_cancel: AtomicBool::new(false),
+            open_blocked: AtomicBool::new(false),
             distro: Distro::detect(),
             exiting: AtomicBool::new(false),
             launcher: Mutex::new(LauncherState::default()),
@@ -486,7 +490,14 @@ impl App {
         let requirement = self
             .target_node_requirement()
             .unwrap_or_else(|| ">=24.9.0".to_string());
-        let status = system::build(&self.distro, &node, &self.paths.home, &requirement);
+        let package_manager = self.target_package_manager();
+        let status = system::build(
+            &self.distro,
+            &node,
+            &self.paths.home,
+            &requirement,
+            package_manager.as_deref(),
+        );
         if let Ok(mut guard) = self.system_cache.lock() {
             *guard = Some((Instant::now(), status.clone()));
         }
@@ -551,6 +562,8 @@ impl App {
             .unwrap_or((None, None, None));
         let system = self.system_status(false);
         let node = self.cached_node(&cfg);
+        let dsh_open_block_reason = self.open_block_reason();
+        let dsh_open_blocked = dsh_open_block_reason.is_some();
         Status {
             mode: self.mode.as_str().to_string(),
             bundled_version: BUNDLED_VERSION.to_string(),
@@ -605,6 +618,8 @@ impl App {
             dsh_agent_update_available,
             dsh_agent_checking: dsh_agent.checking,
             dsh_agent_checked: dsh_agent.checked,
+            dsh_open_blocked,
+            dsh_open_block_reason,
             ui_port: self.ui_port(),
         }
     }
@@ -700,6 +715,49 @@ impl App {
             }
         }
         unique
+    }
+
+    pub fn open_block_reason(&self) -> Option<String> {
+        let blocked = self.install.lock().map(|state| state.blocked).unwrap_or(false);
+        if !blocked {
+            self.open_blocked.store(false, Ordering::SeqCst);
+            return None;
+        }
+        let status = self.system_status(true);
+        let missing: Vec<String> = status
+            .dependencies
+            .iter()
+            .filter(|dependency| !dependency.ok)
+            .map(|dependency| dependency.label.clone())
+            .collect();
+        if missing.is_empty() {
+            self.open_blocked.store(false, Ordering::SeqCst);
+            if let Ok(mut state) = self.install.lock() {
+                state.blocked = false;
+                if state.phase() == dsh_install::Phase::NeedsDependencies {
+                    state.phase = Some(dsh_install::Phase::Idle);
+                    state.message = Some(
+                        "Dependencias actualizadas. Pulsa «Actualizar DeepSeek Harness» de nuevo."
+                            .into(),
+                    );
+                }
+            }
+            None
+        } else {
+            self.open_blocked.store(true, Ordering::SeqCst);
+            Some(format!("Faltan dependencias: {}", missing.join(", ")))
+        }
+    }
+
+    pub fn open_blocked_cached(&self) -> bool {
+        self.open_blocked.load(Ordering::SeqCst)
+    }
+
+    pub fn target_package_manager(&self) -> Option<String> {
+        self.dsh_agent
+            .lock()
+            .ok()
+            .and_then(|state| state.package_manager.clone())
     }
 
     pub fn target_node_requirement(&self) -> Option<String> {
@@ -1120,6 +1178,11 @@ impl App {
     }
 
     pub fn start_launch(self: &Arc<Self>, root: Option<String>) -> Result<(), String> {
+        if let Some(reason) = self.open_block_reason() {
+            return Err(format!(
+                "No se puede abrir DeepSeek Harness: {reason}. Actualiza las dependencias en el instalador."
+            ));
+        }
         let cfg = self.config();
         let root = root
             .filter(|r| !r.trim().is_empty())
@@ -1466,6 +1529,11 @@ impl App {
     }
 
     pub fn open_in_browser_or_start(self: &Arc<Self>) -> Result<(), String> {
+        if let Some(reason) = self.open_block_reason() {
+            return Err(format!(
+                "No se puede abrir DeepSeek Harness: {reason}. Actualiza las dependencias en el instalador."
+            ));
+        }
         if let Some(url) = self.launch_url() {
             return self.open_in_browser(&url);
         }

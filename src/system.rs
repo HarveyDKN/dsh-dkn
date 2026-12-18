@@ -323,7 +323,7 @@ pub struct SystemStatus {
     pub system_command: Option<String>,
 }
 
-pub fn build(distro: &Distro, node: &NodeStatus, home: &Path, node_requirement: &str) -> SystemStatus {
+pub fn build(distro: &Distro, node: &NodeStatus, home: &Path, node_requirement: &str, package_manager: Option<&str>) -> SystemStatus {
     let webkit = check_webkit();
     let git = find_bin("git");
     let curl = find_bin("curl");
@@ -349,11 +349,15 @@ pub fn build(distro: &Distro, node: &NodeStatus, home: &Path, node_requirement: 
         .as_ref()
         .map(|version| format!("{version} · {}", node.path.clone().unwrap_or_default()))
         .unwrap_or_else(|| node.message.clone());
+    let pnpm_required = package_manager
+        .and_then(|value| value.strip_prefix("pnpm@"))
+        .map(|version| format!(" · release pide pnpm@{version}"))
+        .unwrap_or_default();
     let pnpm_detail = match (&pnpm, &corepack) {
-        (Some(path), _) => path.to_string_lossy().to_string(),
-        (None, Some(_)) => "Disponible mediante corepack".into(),
+        (Some(path), _) => format!("{}{}", path.to_string_lossy(), pnpm_required),
+        (None, Some(_)) => format!("Disponible mediante corepack{pnpm_required}"),
         (None, None) if !node.ok => "Se instalará junto con Node.js".into(),
-        (None, None) => "No se encontró pnpm".into(),
+        (None, None) => format!("No se encontró pnpm{pnpm_required}"),
     };
 
     let dependencies = vec![

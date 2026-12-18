@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.5] - 2026-12-17
+
+- El intento de actualizacion bloquea "Iniciar/Abrir DeepSeek" si faltan dependencias de la version objetivo.
+- La seccion de dependencias ya no muestra comandos ni botones de copiar; el launcher abre la terminal para instalar.
+- Un solo boton "Actualizar todo" cuando falta mas de una dependencia.
+- Muestra el requisito de pnpm de la release objetivo cuando esta disponible.
+
 ## [1.4.4] - 2026-12-17
 
 - La seccion de dependencias lee `engines.node` y `packageManager` de la release objetivo de DeepSeek Harness en lugar de usar una lista fija para Node/pnpm.

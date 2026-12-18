@@ -34,6 +34,7 @@ pub enum Phase {
     Ready,
     Failed,
     Cancelled,
+    NeedsDependencies,
 }
 
 impl Phase {
@@ -57,6 +58,7 @@ pub struct InstallState {
     pub error: Option<String>,
     pub pgid: Option<i32>,
     pub update: bool,
+    pub blocked: bool,
 }
 
 impl InstallState {
@@ -73,10 +75,11 @@ pub struct InstallView {
     pub error: Option<String>,
     pub log: String,
     pub update: bool,
+    pub blocked: bool,
 }
 
 pub fn view(app: &App) -> InstallView {
-    let (phase, destination, message, error, update) = app
+    let (phase, destination, message, error, update, blocked) = app
         .install
         .lock()
         .map(|state| {
@@ -86,9 +89,10 @@ pub fn view(app: &App) -> InstallView {
                 state.message.clone(),
                 state.error.clone(),
                 state.update,
+                state.blocked,
             )
         })
-        .unwrap_or((Phase::Idle, None, None, None, false));
+        .unwrap_or((Phase::Idle, None, None, None, false, false));
     InstallView {
         phase,
         destination,
@@ -96,6 +100,7 @@ pub fn view(app: &App) -> InstallView {
         error,
         log: app.install_log_tail(80),
         update,
+        blocked,
     }
 }
 
@@ -138,6 +143,7 @@ impl App {
             state.error = None;
             state.pgid = None;
             state.update = false;
+            state.blocked = false;
         }
         if let Some(parent) = self.paths.install_log_file.parent() {
             fs::create_dir_all(parent)
@@ -235,18 +241,25 @@ fn run(app: Arc<App>, destination: PathBuf) {
 pub fn run_update(app: Arc<App>, root: PathBuf, tag: String) {
     let result = update_inner(&app, &root, &tag);
     let cancelled = app.install_cancel.load(Ordering::SeqCst);
+    let blocked = app.install.lock().map(|state| state.blocked).unwrap_or(false);
     let phase = match (&result, cancelled) {
         (Ok(_), _) => Phase::Ready,
         (Err(_), true) => Phase::Cancelled,
+        (Err(_), false) if blocked => Phase::NeedsDependencies,
         (Err(_), false) => Phase::Failed,
     };
     if let Ok(mut state) = app.install.lock() {
         state.phase = Some(phase);
         state.pgid = None;
         state.update = true;
+        state.blocked = blocked && !matches!(result, Ok(_));
         match &result {
             Ok(message) => {
                 state.message = Some(message.clone());
+                state.error = None;
+            }
+            Err(error) if blocked => {
+                state.message = Some(error.clone());
                 state.error = None;
             }
             Err(error) => {
@@ -261,7 +274,25 @@ fn update_inner(app: &Arc<App>, root: &Path, tag: &str) -> Result<String, String
     let log = Arc::new(Log::open(&app.paths.install_log_file)?);
     log.line("DSH DKN · actualización de DeepSeek Harness");
     log.line(format!("Objetivo: {tag}"));
-    ensure_dependencies(app, &log)?;
+    let status = app.system_status(true);
+    let missing: Vec<String> = status
+        .dependencies
+        .iter()
+        .filter(|dependency| !dependency.ok)
+        .map(|dependency| dependency.label.clone())
+        .collect();
+    if !missing.is_empty() {
+        let message = format!(
+            "Faltan dependencias para DeepSeek Harness {tag}: {}. Actualízalas desde el instalador y vuelve a intentar.",
+            missing.join(", ")
+        );
+        if let Ok(mut state) = app.install.lock() {
+            state.blocked = true;
+            state.message = Some(message.clone());
+        }
+        log.line(&message);
+        return Err(message);
+    }
     if app.install_cancel.load(Ordering::SeqCst) {
         return Err("Actualización cancelada.".into());
     }
@@ -402,7 +433,7 @@ fn ensure_dependencies(app: &Arc<App>, log: &Arc<Log>) -> Result<(), String> {
             };
             if !system_terminal {
                 let terminal = system::open_terminal(&command).map_err(|error| {
-                    format!("{error}\nEjecuta este comando manualmente:\n{command}")
+                    format!("No se pudo abrir la terminal para instalar las dependencias del sistema. {error}")
                 })?;
                 log.line(format!(
                     "Abriendo {terminal} para instalar las dependencias del sistema (se pedirá sudo)."
@@ -439,12 +470,12 @@ fn ensure_dependencies(app: &Arc<App>, log: &Arc<Log>) -> Result<(), String> {
                         .and_then(|dependency| dependency.command.clone())
                 })
                 .ok_or_else(|| {
-                    "Node.js 24.9 o superior y pnpm son necesarios para compilar DeepSeek Harness."
+                    "Node.js y pnpm son necesarios para compilar DeepSeek Harness. Revisa los requisitos del instalador."
                         .to_string()
                 })?;
             if !node_terminal {
                 let terminal = system::open_terminal(&command).map_err(|error| {
-                    format!("{error}\nEjecuta este comando manualmente:\n{command}")
+                    format!("No se pudo abrir la terminal para instalar las dependencias del sistema. {error}")
                 })?;
                 log.line(format!(
                     "Abriendo {terminal} para instalar Node.js 24 y pnpm."
